@@ -67,6 +67,9 @@ header {
 header h1 { font-size: 1.1rem; margin: 0; }
 header p, .meta { margin: 0; color: var(--muted); font-size: .9rem; }
 .meta { display: grid; justify-items: end; }
+#time-left { color: var(--text); font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+#time-left.low { color: var(--error); }
+#time-note { margin: 0; }
 
 #messages { list-style: none; margin: 0; padding: 0; display: grid; gap: 1rem; }
 #messages li {

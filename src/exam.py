@@ -7,21 +7,28 @@ picks up at the step that was not finished.
 
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from src import agents
 from src.llm import LLMClient, LLMError
-from src.models import Action, ExamLog, Message, Problem, Role
+from src.models import Action, CriterionGrade, ExamLog, Grade, Message, Problem, Role
 from src.state_machine import ExamStateMachine
 
 OnChange = Callable[[ExamLog], None]
 
+# When the time runs out, the page sends what the student has typed. This lets it arrive.
+GRACE = timedelta(seconds=10)
+
 
 class StudentQuit(Exception):
     """Raised by the answer callback when the student stops early."""
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
 
 
 def start_exam(
@@ -32,8 +39,9 @@ def start_exam(
     student_id: str = "",
     session: str = "",
     seat: int | None = None,
+    minutes: int | None = None,
 ) -> ExamLog:
-    now = datetime.now(UTC)
+    started_at = now()
     state = ExamStateMachine(problem).state
     return ExamLog(
         student=student,
@@ -43,10 +51,14 @@ def start_exam(
         code=code,
         problem_id=problem.id,
         model=model,
-        started_at=now,
+        started_at=started_at,
+        ends_at=started_at + timedelta(minutes=minutes) if minutes else None,
         transcript=[
             Message(
-                role=Role.EXAMINER, tier=state.tier, content=problem.question.strip(), at=now
+                role=Role.EXAMINER,
+                tier=state.tier,
+                content=problem.question.strip(),
+                at=started_at,
             )
         ],
         state=state,
@@ -62,6 +74,18 @@ def is_finished(log: ExamLog) -> bool:
     return log.grade is not None
 
 
+def time_is_up(log: ExamLog) -> bool:
+    return log.ends_at is not None and now() >= log.ends_at
+
+
+def end_if_too_late(problem: Problem, log: ExamLog) -> bool:
+    """End an exam that is still waiting for an answer after its time and the grace period."""
+    if not is_students_turn(log) or log.ends_at is None or now() < log.ends_at + GRACE:
+        return False
+    ExamStateMachine(problem, log.state).run_out_of_time()
+    return True
+
+
 def add_answer(log: ExamLog, answer: str, pasted_chars: int = 0) -> None:
     if not is_students_turn(log):
         raise RuntimeError("it is not the student's turn")
@@ -70,7 +94,7 @@ def add_answer(log: ExamLog, answer: str, pasted_chars: int = 0) -> None:
             role=Role.STUDENT,
             tier=log.state.tier,
             content=answer,
-            at=datetime.now(UTC),
+            at=now(),
             pasted_chars=pasted_chars,
         )
     )
@@ -88,6 +112,10 @@ def respond(
         ExamStateMachine(problem, log.state).apply(evaluation)
         log.evaluations.append(evaluation)
         on_change(log)
+    if log.state.end_reason is None and time_is_up(log):
+        # The answer counts, but there is no time left for another question.
+        ExamStateMachine(problem, log.state).run_out_of_time()
+        on_change(log)
     if log.state.end_reason is None:
         # The answer was given at the old tier, so a difference means it just dropped.
         lowered = log.state.tier is not log.transcript[-1].tier
@@ -100,7 +128,7 @@ def respond(
         )
         log.transcript.append(
             Message(
-                role=Role.EXAMINER, tier=log.state.tier, content=content, at=datetime.now(UTC)
+                role=Role.EXAMINER, tier=log.state.tier, content=content, at=now()
             )
         )
         on_change(log)
@@ -111,11 +139,25 @@ def grade_if_over(
 ) -> None:
     if log.state.end_reason is None or is_finished(log):
         return
-    grade = agents.grade(client, problem, log.transcript)
+    if any(m.role is Role.STUDENT for m in log.transcript):
+        grade = agents.grade(client, problem, log.transcript)
+    else:
+        grade = no_answer_grade(problem)
     log.grade = grade
     log.score = grade.score
-    log.finished_at = datetime.now(UTC)
+    log.finished_at = now()
     on_change(log)
+
+
+def no_answer_grade(problem: Problem) -> Grade:
+    """Zero without asking a model, which might mark the model answer instead."""
+    return Grade(
+        criteria=[
+            CriterionGrade(criterion_id=c.id, points=0, justification="No answer was sent.")
+            for c in problem.rubric
+        ],
+        feedback="The time ran out before you sent an answer.",
+    )
 
 
 def run_exam(
@@ -142,7 +184,7 @@ def run_exam(
         log.error = str(exc)
     except (StudentQuit, KeyboardInterrupt):
         log.error = "stopped by the student"
-    log.finished_at = datetime.now(UTC)
+    log.finished_at = now()
     return log
 
 

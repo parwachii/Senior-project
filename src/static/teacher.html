@@ -44,6 +44,8 @@
       </label>
       <button id="reload" type="button" class="secondary">Refresh</button>
     </div>
+    <p id="list-error" class="error" role="alert"></p>
+    <p id="list-stale" class="error" role="alert"></p>
     <p id="count" class="note" role="status"></p>
     <div class="scroll">
       <table>
@@ -55,7 +57,6 @@
         <tbody id="rows"></tbody>
       </table>
     </div>
-    <p id="list-error" class="error" role="alert"></p>
   </main>
 
   <main id="sessions-view" class="wide" hidden>
@@ -67,7 +68,7 @@
     <div id="sessions-table" class="scroll">
       <table>
         <thead>
-          <tr><th>Name</th><th>Code</th><th>Problems</th><th>Created</th><th>Status</th><th></th></tr>
+          <tr><th>Name</th><th>Code</th><th>Problems</th><th>Time limit</th><th>Created</th><th>Status</th><th></th></tr>
         </thead>
         <tbody id="session-rows"></tbody>
       </table>
@@ -81,6 +82,12 @@
         <legend>Problems</legend>
         <div id="session-problems"></div>
       </fieldset>
+      <label for="session-minutes">Time limit in minutes (optional)</label>
+      <input id="session-minutes" type="number" min="1" max="300" step="1" placeholder="No limit"
+        aria-describedby="minutes-help">
+      <p id="minutes-help" class="note">For each problem, from when the student starts it. Waiting
+        for the AI counts too. When the time runs out, what the student has typed is sent and the
+        exam is graded.</p>
       <button type="submit">Create and open</button>
       <p id="session-form-error" class="error" role="alert"></p>
     </form>

@@ -12,12 +12,14 @@ import re
 import secrets
 import socket
 import sys
+import time
 import unicodedata
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock, Thread
 from typing import Annotated
 
 import uvicorn
@@ -29,7 +31,7 @@ from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from src import exam
 from src.llm import LLMClient, LLMError, OpenAIClient
-from src.models import ClassSession, ExamLog, Problem, Role, TeacherReview
+from src.models import ClassSession, EndReason, ExamLog, Problem, Role, TeacherReview
 from src.teacher import MIN_PASSWORD, add_teacher_routes
 
 ROOT = Path(__file__).parent.parent
@@ -43,6 +45,10 @@ CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 CODE_LENGTH = 10
 SESSION_CODE_LENGTH = 6  # short, because a whole class types it from the board
 MAX_ANSWER = 8000
+MAX_PARALLEL = 50
+CLOCK_SECONDS = 1.0  # how often to look for exams whose time is up
+RETRY_SECONDS = 30.0  # wait this long before grading a late exam again after a failure
+MAX_FAILURES = 5  # then leave it, so a model that keeps failing doesn't cost more
 
 
 def new_code(length: int) -> str:
@@ -50,21 +56,26 @@ def new_code(length: int) -> str:
 
 
 class ExamRoom:
-    """Holds every web exam and works through the model calls one at a time.
+    """Holds every web exam and answers up to `parallel` students at once.
 
-    One worker, because one GPU answers one request at a time anyway. Queueing
-    here keeps waiting students from running into the model's time limit.
+    Ollama normally answers one request at a time, so a local model needs only 1.
+    Queueing here keeps waiting students from running into the model's time limit.
     """
 
-    def __init__(self, problems: dict[str, Problem], client: LLMClient, logs: Path) -> None:
+    def __init__(
+        self, problems: dict[str, Problem], client: LLMClient, logs: Path, parallel: int = 1
+    ) -> None:
         self.problems = problems
         self.client = client
         self.logs = logs
         self._exams: dict[str, ExamLog] = {}
         self._queue: list[str] = []  # waiting or being worked on, in order
-        self._failed: set[str] = set()
+        self._failed: dict[str, float] = {}  # exam code -> when it failed
+        self._failures: Counter[str] = Counter()
         self._lock = Lock()
-        self._worker = ThreadPoolExecutor(max_workers=1)
+        self._parallel = parallel
+        self._workers = ThreadPoolExecutor(max_workers=parallel)
+        self._closing = Event()
         self._sessions: dict[str, ClassSession] = {}
         for path in (logs / "sessions").glob("*.json"):
             try:
@@ -83,11 +94,35 @@ class ExamRoom:
             except LLMError as exc:
                 logger.error("The model is not working: %s", exc)
 
-        self._worker.submit(load)
+        self._workers.submit(load)
+
+    def start_clock(self) -> None:
+        """End exams on time from now on, even if the student has closed the page."""
+        with self._lock:
+            for log in self._read_all("*.json").values():
+                if log.ends_at and not exam.is_finished(log) and log.problem_id in self.problems:
+                    self._exams.setdefault(log.code, log)
+
+        def run() -> None:
+            while not self._closing.wait(CLOCK_SECONDS):
+                try:
+                    self.end_late_exams()
+                except Exception:
+                    logger.exception("Could not end an exam on time. Trying again.")
+
+        Thread(target=run, name="exam-clock", daemon=True).start()
+
+    def end_late_exams(self) -> None:
+        with self._lock:
+            for log in self._exams.values():
+                self._end_if_too_late(log)
+                if exam.time_is_up(log) and self._has_work(log):
+                    self._finish_late(log.code)
 
     def close(self) -> None:
+        self._closing.set()
         # Unfinished work is already saved and continues after a restart.
-        self._worker.shutdown(wait=False, cancel_futures=True)
+        self._workers.shutdown(wait=False, cancel_futures=True)
 
     def start(
         self,
@@ -100,6 +135,7 @@ class ExamRoom:
         problem = self.problems.get(problem_id)
         if problem is None:
             raise HTTPException(404, "That problem does not exist.")
+        minutes = None
         # Checked and saved under one lock, so two quick clicks cannot both start.
         with self._lock:
             if session_code:
@@ -107,6 +143,7 @@ class ExamRoom:
                 if problem_id not in session.problem_ids:
                     raise HTTPException(404, "That problem is not part of this class session.")
                 self._check_attempts(session, problem_id, student_id)
+                minutes = session.minutes
             log = exam.start_exam(
                 problem,
                 self.client.model,
@@ -115,6 +152,7 @@ class ExamRoom:
                 student_id,
                 session_code,
                 seat,
+                minutes,
             )
             self._store(log)
         return log
@@ -126,6 +164,7 @@ class ExamRoom:
             return {
                 "code": session.code,
                 "name": session.name,
+                "minutes": session.minutes,
                 "problems": [
                     {"id": i, "title": self.problems[i].title}
                     for i in session.problem_ids
@@ -145,6 +184,9 @@ class ExamRoom:
     def answer(self, code: str, text: str, number: int, pasted_chars: int) -> dict:
         with self._lock:
             log = self._find(code)
+            self._end_if_too_late(log)
+            if log.state.end_reason is EndReason.TIME_UP:
+                raise HTTPException(409, "Time is up, so this answer arrived too late.")
             if number != self._answers(log) + 1 or not exam.is_students_turn(log):
                 raise HTTPException(409, "That answer was already sent.")
             exam.add_answer(log, text, pasted_chars)
@@ -155,7 +197,7 @@ class ExamRoom:
     def retry(self, code: str) -> dict:
         with self._lock:
             log = self._find(code)
-            self._failed.discard(code)
+            self._failed.pop(code, None)
             if self._has_work(log):
                 self._enqueue(code)
             return self._view(log)
@@ -186,7 +228,9 @@ class ExamRoom:
         with self._lock:
             return dict(self._sessions)
 
-    def create_session(self, name: str, problem_ids: list[str]) -> ClassSession:
+    def create_session(
+        self, name: str, problem_ids: list[str], minutes: int | None = None
+    ) -> ClassSession:
         if not problem_ids or not set(problem_ids) <= self.problems.keys():
             raise HTTPException(422, "Choose at least one problem from the list.")
         with self._lock:
@@ -197,6 +241,7 @@ class ExamRoom:
                 code=code,
                 name=name,
                 problem_ids=list(dict.fromkeys(problem_ids)),
+                minutes=minutes,
                 created_at=datetime.now(UTC),
             )
             return self._store_session(session)
@@ -290,6 +335,21 @@ class ExamRoom:
         self._exams[log.code] = log
         exam.save_log(log, self.logs)
 
+    def _end_if_too_late(self, log: ExamLog) -> None:
+        if exam.end_if_too_late(self.problems[log.problem_id], log):
+            self._store(log)
+
+    def _finish_late(self, code: str) -> None:
+        """Continue without the student, who may not be there to press Try again."""
+        if code in self._failed:
+            if (
+                self._failures[code] >= MAX_FAILURES
+                or time.monotonic() - self._failed[code] < RETRY_SECONDS
+            ):
+                return
+            del self._failed[code]
+        self._enqueue(code)
+
     @staticmethod
     def _has_work(log: ExamLog) -> bool:
         return not exam.is_students_turn(log) and not exam.is_finished(log)
@@ -299,9 +359,16 @@ class ExamRoom:
         return sum(m.role is Role.STUDENT for m in log.transcript)
 
     def _enqueue(self, code: str) -> None:
+        # An exam stays listed until its step is done, so two workers never share one.
         if code not in self._queue:
             self._queue.append(code)
-            self._worker.submit(self._work, code)
+            self._workers.submit(self._work, code)
+
+    def _ahead(self, code: str) -> int:
+        """How many students must be answered before this one's turn starts."""
+        if code not in self._queue:
+            return 0
+        return max(0, self._queue.index(code) - self._parallel + 1)
 
     def _work(self, code: str) -> None:
         def publish(changed: ExamLog) -> None:
@@ -322,7 +389,8 @@ class ExamRoom:
             failed = True
         with self._lock:
             if failed:
-                self._failed.add(code)
+                self._failed[code] = time.monotonic()
+                self._failures[code] += 1
             self._queue.remove(code)
 
     def _view(self, log: ExamLog) -> dict:
@@ -337,6 +405,9 @@ class ExamRoom:
             status = "grading"
         else:
             status = "thinking"
+        seconds_left = None
+        if log.ends_at and log.state.end_reason is None:
+            seconds_left = max(0, (log.ends_at - exam.now()).total_seconds())
         return {
             "code": log.code,
             "student": log.student,
@@ -345,7 +416,9 @@ class ExamRoom:
             "session": log.session,
             "title": problem.title,
             "status": status,
-            "ahead": self._queue.index(log.code) if log.code in self._queue else 0,
+            "ahead": self._ahead(log.code),
+            "seconds_left": seconds_left,
+            "time_up": log.state.end_reason is EndReason.TIME_UP,
             "answers": self._answers(log),
             "max_answers": problem.rules.max_turns,
             "messages": [{"role": m.role, "content": m.content} for m in log.transcript],
@@ -391,6 +464,7 @@ def create_app(room: ExamRoom, teacher_password: str = "") -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         room.warm_up()
+        room.start_clock()
         yield
         room.close()
 
@@ -459,6 +533,14 @@ def create_app(room: ExamRoom, teacher_password: str = "") -> FastAPI:
     return app
 
 
+def parallel_from_env() -> int:
+    """How many students to answer at once. Without the setting, one."""
+    text = os.environ.get("LLM_PARALLEL", "").strip() or "1"
+    if not re.fullmatch(r"[0-9]{1,3}", text) or not 1 <= int(text) <= MAX_PARALLEL:
+        raise ValueError(f"LLM_PARALLEL must be a whole number from 1 to {MAX_PARALLEL}")
+    return int(text)
+
+
 def lan_address() -> str:
     """This computer's address on the local network. Sends nothing."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -481,6 +563,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         found = [Problem.from_file(p) for p in sorted((ROOT / "problems").glob("*.yaml"))]
         client = OpenAIClient.from_env()
+        parallel = parallel_from_env()
     except (OSError, ValueError, LLMError) as exc:
         print(f"Cannot start: {exc}", file=sys.stderr)
         return 1
@@ -497,8 +580,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Teacher page is off. To use it, set TEACHER_PASSWORD in .env.")
     if args.lan:
         print(f"Other computers: http://{lan_address()}:{args.port}")
+    print(f"Students answered at once: {parallel}")
     print("Press Ctrl+C to stop.", flush=True)
-    app = create_app(ExamRoom({p.id: p for p in found}, client, ROOT / "logs"), password)
+    room = ExamRoom({p.id: p for p in found}, client, ROOT / "logs", parallel)
+    app = create_app(room, password)
     uvicorn.run(
         app,
         host="0.0.0.0" if args.lan else "127.0.0.1",

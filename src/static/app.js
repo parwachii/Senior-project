@@ -10,6 +10,8 @@ let code = null;
 let exam = null;
 let pasted = 0;
 let timer = null;
+let endsAt = null; // by this computer's clock, from the seconds the server says are left
+let closing = false; // the time ran out and the last answer is being sent
 
 // ---- server ----
 
@@ -48,7 +50,7 @@ function forget() {
   clearTimeout(timer);
   if (code) localStorage.removeItem(draftKey());
   localStorage.removeItem("exam-code");
-  code = exam = null;
+  code = exam = endsAt = null;
 }
 
 // ---- drawing ----
@@ -60,6 +62,7 @@ function showStart(message = "") {
   $("messages").replaceChildren();
   $("join-form").hidden = !needsSession || session !== null;
   $("joined").hidden = session === null;
+  $("time-limit").hidden = !session?.minutes;
   $("start-form").hidden = needsSession && session === null;
   $("name-field").hidden = needsSession;
   $("id-field").hidden = !needsSession;
@@ -76,6 +79,10 @@ const tidyCode = (text) => text.replace(/[\s-]/g, "").toUpperCase();
 async function join(classCode) {
   session = await api("/sessions/" + encodeURIComponent(classCode));
   $("class-name").textContent = session.name;
+  $("time-limit").textContent = `Time limit: ${session.minutes} `
+    + (session.minutes === 1 ? "minute" : "minutes")
+    + (session.problems.length > 1 ? " for each problem" : "")
+    + ", from when you press Start exam. Waiting for the examiner counts too.";
   listProblems(session.problems);
   showStart();
 }
@@ -96,18 +103,40 @@ function statusText() {
   if (exam.status === "failed") {
     return "The examiner couldn't reply. Your answer is saved. Try again, or tell your teacher.";
   }
+  if (exam.status === "your_turn" && outOfTime()) return "Time is up.";
   if (!WAITING.includes(exam.status)) return "";
-  const doing = exam.status === "grading"
-    ? "That was the last question. Writing your feedback…"
-    : "The examiner is thinking…";
+  const doing = exam.status !== "grading" ? "The examiner is thinking…"
+    : (exam.time_up ? "Time is up." : "That was the last question.") + " Writing your feedback…";
   if (!exam.ahead) return doing;
   return `${doing} ${exam.ahead} ${exam.ahead === 1 ? "student is" : "students are"} ahead of you.`;
+}
+
+const outOfTime = () => endsAt !== null && Date.now() >= endsAt;
+
+function drawClock() {
+  $("time-left").hidden = endsAt === null;
+  if (endsAt === null) {
+    $("time-note").textContent = "";
+    return;
+  }
+  const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+  $("time-left").textContent = left
+    ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left` : "Time is up";
+  $("time-left").classList.toggle("low", left <= 60);
+  const note = left <= 60
+    ? "Less than a minute left. When the time runs out, what you have typed is sent." : "";
+  // Only when it changes, so screen readers say it once.
+  if ($("time-note").textContent !== note) $("time-note").textContent = note;
+  if (!left && exam.status === "your_turn" && !closing) finishOnTime();
 }
 
 function show(next) {
   const first = exam === null;
   const justFinished = !first && exam.status !== "finished" && next.status === "finished";
   exam = next;
+  const limited = typeof exam.seconds_left === "number";
+  endsAt = limited ? Date.now() + exam.seconds_left * 1000 : null;
+  closing = false;
   $("start-view").hidden = true;
   $("exam-view").hidden = false;
   $("title").textContent = exam.title;
@@ -122,6 +151,7 @@ function show(next) {
   exam.messages.slice(drawn).forEach(addMessage);
 
   const myTurn = exam.status === "your_turn";
+  const canAnswer = myTurn && !outOfTime();
   const number = Math.min(exam.answers + (myTurn ? 1 : 0), exam.max_answers);
   $("progress").textContent = exam.status === "finished"
     ? "Finished"
@@ -129,10 +159,11 @@ function show(next) {
   $("status").textContent = statusText();
   $("retry").hidden = exam.status !== "failed";
   $("result").hidden = exam.status !== "finished";
+  $("result-title").textContent = exam.time_up ? "Time is up" : "Exam finished";
   $("feedback").textContent = exam.feedback || "";
 
-  const appearing = myTurn && $("answer-form").hidden;
-  $("answer-form").hidden = !myTurn;
+  const appearing = canAnswer && $("answer-form").hidden;
+  $("answer-form").hidden = !canAnswer;
   if (appearing) {
     $("answer").value = localStorage.getItem(draftKey()) || "";
     $("answer").focus({ preventScroll: true });
@@ -146,6 +177,7 @@ function show(next) {
 
   clearTimeout(timer);
   if (WAITING.includes(exam.status)) timer = setTimeout(refresh, POLL_MS);
+  drawClock();
 }
 
 async function refresh() {
@@ -180,6 +212,42 @@ async function busy(button, errorBox, action) {
   } finally {
     button.disabled = false;
   }
+}
+
+// ---- answering ----
+
+const sendButton = $("answer-form").querySelector("button");
+
+// The saved draft is used when the page was reopened after the time ran out.
+const typed = () => ($("answer").value || localStorage.getItem(draftKey()) || "").trim();
+
+const sendAnswer = () => busy(sendButton, $("exam-error"), async () => {
+  const text = typed();
+  if (!text) throw new Error("Type an answer first. If you're stuck, say so.");
+  const body = { text, number: exam.answers + 1, pasted_chars: pasted };
+  let next;
+  try {
+    next = await api(`/exams/${code}/answers`, body);
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    next = await api("/exams/" + code); // it had already arrived, or came too late
+  }
+  localStorage.removeItem(draftKey());
+  $("answer").value = "";
+  pasted = 0;
+  show(next);
+});
+
+// The server accepts an answer for a few seconds more, so what is typed still counts.
+async function finishOnTime() {
+  if (sendButton.disabled) return; // an answer is already on its way
+  closing = true;
+  $("answer-form").hidden = true;
+  $("status").textContent = statusText();
+  if (typed()) await sendAnswer();
+  if (!closing) return; // sent, and the reply is shown
+  clearTimeout(timer);
+  timer = setTimeout(refresh, POLL_MS); // until the server ends the exam
 }
 
 // ---- events ----
@@ -225,24 +293,7 @@ $("resume-form").addEventListener("submit", (event) => {
 
 $("answer-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const button = $("answer-form").querySelector("button");
-  if (button.disabled) return;
-  busy(button, $("exam-error"), async () => {
-    const text = $("answer").value.trim();
-    if (!text) throw new Error("Type an answer first. If you're stuck, say so.");
-    const body = { text, number: exam.answers + 1, pasted_chars: pasted };
-    let next;
-    try {
-      next = await api(`/exams/${code}/answers`, body);
-    } catch (error) {
-      if (error.status !== 409) throw error;
-      next = await api("/exams/" + code); // it had already arrived
-    }
-    localStorage.removeItem(draftKey());
-    $("answer").value = "";
-    pasted = 0;
-    show(next);
-  });
+  if (!sendButton.disabled) sendAnswer();
 });
 
 $("retry").addEventListener("click", () =>
@@ -285,6 +336,8 @@ answer.addEventListener("keydown", (event) => {
 });
 
 // ---- start ----
+
+setInterval(drawClock, 500);
 
 (async () => {
   try {

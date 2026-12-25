@@ -1,6 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const REFRESH_SECONDS = 5;
 const STATUS = { needs_review: "Needs review", approved: "Approved", unfinished: "Unfinished" };
 
 let exams = [];
@@ -77,6 +78,7 @@ function drawList() {
     (!filter || e.status === filter) &&
     (!session || e.session === session) &&
     `${e.student} ${e.student_id} ${e.title}`.toLowerCase().includes(search));
+  const focused = $("rows").contains(document.activeElement) ? document.activeElement.hash : "";
   $("rows").replaceChildren(...shown.map((e) => {
     const row = make("tr");
     const name = make("td");
@@ -96,10 +98,11 @@ function drawList() {
     );
     return row;
   }));
+  if (focused) $("rows").querySelector(`a[href="${focused}"]`)?.focus({ preventScroll: true });
   const waiting = exams.filter((e) => e.status === "needs_review").length;
   $("count").textContent = exams.length
-    ? `Showing ${shown.length} of ${exams.length}. ${waiting} to review.`
-    : "No exams yet.";
+    ? `Showing ${shown.length} of ${exams.length}. ${waiting} to review. This list updates by itself.`
+    : "No exams yet. They will appear here by themselves.";
 }
 
 // Two sessions can share a name, so the code is shown too.
@@ -118,23 +121,53 @@ function drawExportLink() {
   $("export").textContent = session ? "Export this session" : "Export CSV";
 }
 
+const getList = () => Promise.all([api("/exams"), api("/sessions")]);
+
 async function showList() {
   current = null;
   $("list-error").textContent = "";
   try {
-    const [foundExams, found] = await Promise.all([api("/exams"), api("/sessions")]);
+    const [foundExams, found] = await getList();
     exams = foundExams;
     sessions = found.sessions;
     drawSessionFilter();
     drawList();
-    open("list-view");
+    $("list-stale").textContent = "";
   } catch (error) {
-    if (error.status === 401) signIn();
-    else {
-      open("list-view");
-      $("list-error").textContent = error.message;
-    }
+    if (error.status === 401) return signIn();
+    $("list-stale").textContent = error.message;
   }
+  open("list-view");
+}
+
+// Redraws only what changed, so an open menu or selected text is left alone.
+async function refreshList() {
+  if ($("list-view").hidden || document.hidden) return;
+  const failedBefore = $("list-stale").textContent !== "";
+  let problem = "";
+  try {
+    const [foundExams, found] = await getList();
+    if ($("list-view").hidden) return; // the teacher opened something else meanwhile
+    const changed = (a, b) => failedBefore || JSON.stringify(a) !== JSON.stringify(b);
+    if (changed(sessions, found.sessions)) {
+      sessions = found.sessions;
+      drawSessionFilter();
+    }
+    if (changed(exams, foundExams)) {
+      exams = foundExams;
+      drawList();
+    }
+  } catch (error) {
+    if ($("list-view").hidden) return;
+    if (error.status === 401) return signIn("Please sign in again.");
+    problem = error.message + " This list may be out of date.";
+  }
+  if ($("list-stale").textContent !== problem) $("list-stale").textContent = problem;
+}
+
+async function keepListFresh() {
+  await refreshList();
+  setTimeout(keepListFresh, REFRESH_SECONDS * 1000);
 }
 
 // ---- class sessions ----
@@ -163,6 +196,7 @@ function drawSession(session) {
     make("td", "", session.name),
     code,
     make("td", "", session.problems.join(", ")),
+    make("td", "nowrap", session.minutes ? `${session.minutes} min` : "None"),
     make("td", "nowrap", when(session.created_at)),
     make("td", "nowrap", session.is_open ? "Open" : "Closed"),
     action,
@@ -257,6 +291,7 @@ function drawExam() {
     STATUS[current.status],
     "Started " + when(current.started_at),
     `${current.answers} ${current.answers === 1 ? "answer" : "answers"}`,
+    current.time_up ? "Time ran out" : "",
     current.pasted_chars ? `${current.pasted_chars} characters pasted` : "",
     current.code ? "Exam code " + current.code : "",
     current.error ? "Stopped: " + current.error : "",
@@ -323,6 +358,7 @@ $("session-filter").addEventListener("change", () => {
   drawList();
 });
 $("reload").addEventListener("click", showList);
+document.addEventListener("visibilitychange", refreshList); // back from another tab
 
 $("session-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -333,9 +369,12 @@ $("session-form").addEventListener("submit", async (event) => {
   }
   event.submitter.disabled = true;
   try {
-    await api("/sessions", "POST",
-      { name: $("session-name").value, problem_ids: boxes.map((box) => box.value) });
-    $("session-name").value = "";
+    await api("/sessions", "POST", {
+      name: $("session-name").value,
+      problem_ids: boxes.map((box) => box.value),
+      minutes: Number($("session-minutes").value) || null,
+    });
+    $("session-name").value = $("session-minutes").value = "";
     await showSessions();
   } catch (error) {
     fail(error, $("session-form-error"));
@@ -406,3 +445,4 @@ $("score-form").addEventListener("submit", async (event) => {
 });
 
 route();
+keepListFresh();

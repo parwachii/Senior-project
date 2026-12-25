@@ -191,6 +191,17 @@ def test_state_survives_a_json_round_trip():
     assert ExamState.model_validate_json(m.state.model_dump_json()) == m.state
 
 
+def test_running_out_of_time_ends_the_exam_once():
+    m = machine()
+    m.apply(progress("a"))
+    m.run_out_of_time()
+    assert (m.state.end_reason, m.state.turn) == (EndReason.TIME_UP, 1)
+    with pytest.raises(RuntimeError):
+        m.run_out_of_time()
+    with pytest.raises(RuntimeError):
+        m.apply(progress("b"))
+
+
 def test_sample_problem_loads():
     problem = Problem.from_file(SAMPLE)
     assert problem.id == "remove_duplicates"

@@ -85,6 +85,7 @@ class EndReason(StrEnum):
     COMPLETED = "completed"  # every rubric criterion was met
     STUCK_AT_EASIEST = "stuck_at_easiest"
     MAX_TURNS = "max_turns"
+    TIME_UP = "time_up"
 
 
 class ExamState(StrictModel):
@@ -149,6 +150,7 @@ class ClassSession(StrictModel):
     code: str
     name: str
     problem_ids: list[str]
+    minutes: int | None = None  # time for each exam, from when the student starts it
     is_open: bool = True  # closing stops new exams; started ones can be finished
     created_at: datetime
     # Exams a teacher chose not to count, which gives the student another attempt.
@@ -166,6 +168,7 @@ class ExamLog(StrictModel):
     problem_id: str
     model: str
     started_at: datetime
+    ends_at: datetime | None = None  # when the time runs out, if there is a limit
     finished_at: datetime | None = None
     transcript: list[Message] = Field(default_factory=list)
     evaluations: list[Evaluation] = Field(default_factory=list)

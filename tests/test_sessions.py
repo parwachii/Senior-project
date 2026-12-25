@@ -52,6 +52,7 @@ def test_students_see_only_their_sessions_problems(web):
     assert web.get(f"/api/sessions/{session}").json() == {
         "code": session,
         "name": "Section 1",
+        "minutes": None,
         "problems": [{"id": PROBLEM.id, "title": PROBLEM.title}],
     }
     assert try_start(web, session, problem_id=OTHER.id).status_code == 404

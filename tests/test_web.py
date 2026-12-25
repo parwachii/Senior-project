@@ -3,15 +3,15 @@
 import json
 import time
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 
 import pytest
 from fastapi.testclient import TestClient
-from test_exam import ALL, PROBLEM, FakeClient, evaluation, report
+from test_exam import ALL, PROBLEM, ROLES, FakeClient, evaluation, report
 
 from src.llm import LLMError
 from src.models import ExamLog
-from src.web import ExamRoom, create_app
+from src.web import ExamRoom, create_app, parallel_from_env
 
 
 class WebClient(FakeClient):
@@ -36,8 +36,9 @@ class WebClient(FakeClient):
 def serve(tmp_path):
     opened = []
 
-    def _serve(client) -> TestClient:
-        web = TestClient(create_app(ExamRoom({PROBLEM.id: PROBLEM}, client, tmp_path)))
+    def _serve(client, parallel=1) -> TestClient:
+        room = ExamRoom({PROBLEM.id: PROBLEM}, client, tmp_path, parallel)
+        web = TestClient(create_app(room))
         web.__enter__()  # runs startup and shutdown
         opened.append(web)
         return web
@@ -124,15 +125,96 @@ def test_same_answer_cannot_be_sent_twice(serve, tmp_path):
     assert len(saved(tmp_path).transcript) == 3
 
 
-def test_waiting_students_see_how_many_are_ahead(serve):
-    client = WebClient([evaluation(), evaluation()])
-    web = serve(client)
-    first, second = start(web), start(web)
+class ClassClient(WebClient):
+    """Counts simultaneous calls, and builds every reply from that student's own words."""
+
+    def __init__(self):
+        super().__init__()
+        self.lock = Lock()
+        self.active = self.peak = 0
+
+    def complete(self, messages):
+        if messages[0]["role"] != "system":
+            return "ok"
+        with self.lock:
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+        try:
+            self.gate.wait(5)
+            time.sleep(0.005)  # gives the other workers a chance to interfere
+            transcript = json.loads(messages[1]["content"])["transcript"]
+            answers = [m["content"] for m in transcript if m["role"] == "student"]
+            role = ROLES[messages[0]["content"]]
+            if role == "evaluator":
+                met = ALL if len(answers) == 2 else ()
+                return evaluation(met=met, rationale=answers[-1])
+            if role == "grader":
+                return json.dumps(json.loads(report()) | {"feedback": " ".join(answers)})
+            return f"Please explain {answers[-1]}?"
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+@pytest.mark.parametrize(
+    ("parallel", "ahead"), [(1, [0, 1, 2]), (2, [0, 0, 1]), (5, [0, 0, 0])]
+)
+def test_students_answered_at_once_and_how_many_are_ahead(serve, parallel, ahead):
+    client = ClassClient()
+    web = serve(client, parallel)
+    codes = [start(web) for _ in ahead]
     client.gate.clear()
-    send(web, first)
-    assert send(web, second).json()["ahead"] == 1
+    assert [send(web, code).json()["ahead"] for code in codes] == ahead
+    busy = min(parallel, len(codes))
+    for _ in range(300):
+        if client.active == busy:
+            break
+        time.sleep(0.01)
+    time.sleep(0.05)  # long enough for one call too many to show up
+    assert client.active == busy
     client.gate.set()
-    assert wait_for(web, second, "your_turn")["ahead"] == 0
+    assert [wait_for(web, code, "your_turn")["ahead"] for code in codes] == [0, 0, 0]
+    assert client.peak == busy
+
+
+def test_exams_answered_at_once_are_not_mixed_up(serve, tmp_path):
+    client = ClassClient()
+    web = serve(client, parallel=4)
+    codes = {f"student{n}": start(web) for n in range(12)}
+    for number in (1, 2):
+        client.gate.clear()
+        for name, code in codes.items():
+            send(web, code, number, text=f"{name}-answer{number}")
+        client.gate.set()
+        for code in codes.values():
+            wait_for(web, code, "your_turn", "finished")
+    assert client.peak == 4
+    for name, code in codes.items():
+        (path,) = tmp_path.glob(f"*_{code}.json")
+        log = ExamLog.model_validate_json(path.read_text(encoding="utf-8"))
+        first, second = f"{name}-answer1", f"{name}-answer2"
+        assert [m.content for m in log.transcript[1:]] == [
+            first,
+            f"Please explain {first}?",
+            second,
+        ]
+        assert [e.rationale for e in log.evaluations] == [first, second]
+        assert (log.grade.feedback, log.score) == (f"{first} {second}", 10)
+
+
+@pytest.mark.parametrize(("text", "expected"), [(None, 1), ("", 1), (" 10 ", 10), ("50", 50)])
+def test_parallel_setting(monkeypatch, text, expected):
+    monkeypatch.delenv("LLM_PARALLEL", raising=False)
+    if text is not None:
+        monkeypatch.setenv("LLM_PARALLEL", text)
+    assert parallel_from_env() == expected
+
+
+@pytest.mark.parametrize("text", ["0", "-1", "51", "2.5", "ten", "1000"])
+def test_bad_parallel_setting_is_refused(monkeypatch, text):
+    monkeypatch.setenv("LLM_PARALLEL", text)
+    with pytest.raises(ValueError, match="LLM_PARALLEL must be a whole number from 1 to 50"):
+        parallel_from_env()
 
 
 def test_failure_keeps_the_answer_and_can_be_retried(serve):

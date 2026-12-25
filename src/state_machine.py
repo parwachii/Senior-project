@@ -9,6 +9,8 @@ Rules, applied once per student answer, in this order:
 
 A progressing turn, or one that meets a new criterion, resets the stuck streak.
 Difficulty never goes back up, and a met criterion is never taken away.
+
+An exam with a time limit can also end between answers (time_up).
 """
 
 from src.models import (
@@ -69,6 +71,11 @@ class ExamStateMachine:
             state.stuck_streak = 0
             return Action.LOWER_DIFFICULTY
         return Action.CONTINUE
+
+    def run_out_of_time(self) -> None:
+        if self.is_over:
+            raise RuntimeError("the exam is already over")
+        self._end(EndReason.TIME_UP)
 
     def _end(self, reason: EndReason) -> Action:
         self.state.end_reason = reason

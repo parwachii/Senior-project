@@ -24,6 +24,7 @@
       <h2 id="class-name"></h2>
       <button id="change-class" type="button" class="secondary">Use another code</button>
     </div>
+    <p id="time-limit" hidden></p>
     <form id="start-form" hidden>
       <div id="name-field" class="field">
         <label for="student">Your name</label>
@@ -57,6 +58,7 @@
         <p id="who"></p>
       </div>
       <div class="meta">
+        <span id="time-left" hidden></span>
         <span id="progress"></span>
         <span>Exam code <code id="exam-code"></code></span>
       </div>
@@ -65,7 +67,7 @@
       <ol id="messages" aria-live="polite"></ol>
       <p id="status" role="status"></p>
       <section id="result" hidden>
-        <h2>Exam finished</h2>
+        <h2 id="result-title"></h2>
         <p id="feedback"></p>
         <p class="note">This feedback was written by an AI and can be wrong. Your teacher has the
           final say.</p>
@@ -76,6 +78,7 @@
         <label for="answer">Your answer</label>
         <textarea id="answer" rows="8" maxlength="8000" spellcheck="false"
           aria-describedby="answer-help"></textarea>
+        <p id="time-note" class="error" role="status"></p>
         <div class="row">
           <p id="answer-help" class="note">Tab indents. Press Esc, then Tab, to leave the box.
             Ctrl+Enter sends.</p>

@@ -11,13 +11,14 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
-from src.models import ClassSession, ExamLog, Problem, Role, TeacherReview
+from src.models import ClassSession, EndReason, ExamLog, Problem, Role, TeacherReview
 
 if TYPE_CHECKING:
     from src.web import ExamRoom
 
 COOKIE = "teacher"
 MIN_PASSWORD = 10
+MAX_MINUTES = 300
 SESSION_SECONDS = 8 * 60 * 60
 MAX_FAILURES = 5
 LOCKOUT_SECONDS = 60
@@ -68,6 +69,7 @@ class NewSession(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
     ]
     problem_ids: list[str]
+    minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES)  # none: no time limit
 
 
 class SessionChange(BaseModel):
@@ -126,6 +128,7 @@ def detail(exam_id: str, log: ExamLog, room: "ExamRoom") -> dict:
     return summary(exam_id, log, room) | {
         "code": log.code,  # for a student who lost it
         "another_attempt": log.code in session.excused if session else None,
+        "time_up": log.state.end_reason is EndReason.TIME_UP,
         "messages": messages,
         "feedback": log.grade.feedback if log.grade else None,
         "error": log.error,
@@ -209,9 +212,8 @@ def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
 
     def show_session(session: ClassSession) -> dict:
         titles = [room.problems[i].title for i in session.problem_ids if i in room.problems]
-        return session.model_dump(include={"code", "name", "is_open", "created_at"}) | {
-            "problems": titles
-        }
+        shown = {"code", "name", "minutes", "is_open", "created_at"}
+        return session.model_dump(include=shown) | {"problems": titles}
 
     @app.post("/api/teacher/sign-in", status_code=204)
     def sign_in(body: SignIn, request: Request, response: Response) -> None:
@@ -264,7 +266,7 @@ def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
 
     @app.post("/api/teacher/sessions", status_code=201, dependencies=teacher_only)
     def create_session(body: NewSession) -> dict:
-        return show_session(room.create_session(body.name, body.problem_ids))
+        return show_session(room.create_session(body.name, body.problem_ids, body.minutes))
 
     @app.put("/api/teacher/sessions/{code}", dependencies=teacher_only)
     def change_session(code: str, body: SessionChange) -> dict:

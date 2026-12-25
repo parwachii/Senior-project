@@ -31,14 +31,17 @@ It is meant for basic Python courses, for practice and for quizzes with a teache
 
 ### For the teacher
 
-1. Sign in at `/teacher` and create a **class session**: a name and one or more problems.
+1. Sign in at `/teacher` and create a **class session**: a name, one or more problems and, if you
+   want one, a time limit.
 2. Give the class the 6-character code.
-3. When exams are finished, read each transcript, change or approve the score for each rubric item,
-   and add a private note if needed.
+3. Follow the list of exams, which updates by itself every 5 seconds. When exams are finished, read
+   each transcript, change or approve the score for each rubric item, and add a private note if
+   needed.
 4. Export the scores as a CSV file for Excel.
 
-Closing a session stops new exams, but students who have already started can finish. The teacher can
-allow a student another attempt. The earlier exam is kept and marked "not counted".
+Closing a session stops new exams, but students who have already started can finish, or continue until
+their time runs out. The last exam therefore ends within the time limit after you close the session.
+The teacher can allow a student another attempt. The earlier exam is kept and marked "not counted".
 
 ### For the student
 
@@ -48,6 +51,10 @@ allow a student another attempt. The earlier exam is kept and marked "not counte
 
 Each student ID gets one attempt per problem in a session. The exam is saved after every step, so a
 student can close the page and continue later with their exam code.
+
+If the session has a time limit, each problem has its own clock. It starts when the student starts the
+problem, and keeps running while they wait for the AI or have the page closed. When it reaches zero,
+the page sends what the student has typed, and the exam is graded.
 
 ### What happens after each answer
 
@@ -74,6 +81,10 @@ order after every answer:
 | 3 | Stuck twice in a row, not yet at easy | Move down one level |
 | 4 | Stuck twice in a row, already at easy | The exam ends |
 | 5 | Anything else | Continue at the same level |
+
+If the time has run out, the exam ends instead of continuing. The server checks this every second, so
+an exam also ends on time when the student has closed the page. An exam with no answers gets 0 without
+asking the AI.
 
 The level never goes back up. Meeting a new rubric item resets the stuck count. Points are not taken
 off just because the level was lowered.
@@ -118,7 +129,7 @@ One model plays three separate roles. Each role is given only what it needs:
 | The grader works separately from the evaluator. | A wrong judgement during the exam does not carry over into the score. |
 | AI replies are checked by code and retried. | Models make mistakes. The code checks rubric names, point limits and the reply format, and adds up the points itself. It also looks for examiner messages that judge an answer, write code or repeat a question. |
 | The saved exam file holds the whole exam. | The server can stop at any step and continue from the file. |
-| Model requests are handled one at a time. | One graphics card runs one model. Students see how many others are ahead of them. |
+| The number of students answered at once is a setting (`LLM_PARALLEL`). | Ollama normally answers one request at a time, but online models can take many. Waiting students see how many others are ahead of them. |
 | The teacher's score is stored beside the AI's score. | The AI's draft is never overwritten, so the two can be compared later. |
 | JSON files and plain HTML, CSS and JavaScript. | There is no database or build step to set up, and saved exams are easy to read. |
 
@@ -194,8 +205,13 @@ Then edit `.env`. For Ollama:
 LLM_BASE_URL=http://localhost:11434/v1
 LLM_API_KEY=ollama
 LLM_MODEL=gemma4:12b
+LLM_PARALLEL=1
 TEACHER_PASSWORD=choose-at-least-10-characters
 ```
+
+`LLM_PARALLEL` is how many students the server answers at once, from 1 to 50. Keep 1 for Ollama. For
+an online model, try 10, and lower it if the provider says you send too many requests. Restart the
+server after changing it.
 
 **Start the server**
 
@@ -221,9 +237,14 @@ TEACHER_PASSWORD=choose-at-least-10-characters
 
 ## Testing
 
-**Automated tests.** All 131 tests pass. They use a fake AI model, so they check the program's own
-behaviour: the rules, saving and resuming, attempts, access and export. They do not check how good
-the AI's judgement is.
+**Automated tests.** All 164 tests pass. They use a fake AI model, so they check the program's own
+behaviour: the rules, saving and resuming, time limits, attempts, access, export and answering several
+students at once. They do not check how good the AI's judgement is.
+
+**Simulated class.** 30 students used the real server at the same time, with a fake AI that took 0.2
+seconds per request. The class took 31 seconds with `LLM_PARALLEL=1` and 5 seconds with
+`LLM_PARALLEL=10`. No exam was lost or mixed up. A real model is slower, so these times only show
+the difference between the two settings.
 
 **Simulated students.** The real model (`gemma4:12b`) interviewed and graded students played by the
 same model. These are all the saved results, including runs made before the evaluator's instructions
@@ -258,5 +279,6 @@ about scores in the middle, or about real students, who are less predictable tha
 
 **Features**
 - Problems are edited as files, not on the teacher page.
-- Class sessions can be closed and reopened, but not renamed, edited or deleted.
-- The system has not been tested with a full class using it at the same time.
+- Class sessions can be closed and reopened, but not renamed, edited or deleted. The time limit can't
+  be changed later, and one student can't be given extra time.
+- A full class has only been simulated with a fake AI, not tried with real students or a real model.
