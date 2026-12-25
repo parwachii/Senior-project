@@ -32,7 +32,7 @@ from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 from src import exam
 from src.llm import LLMClient, LLMError, OpenAIClient
 from src.models import ClassSession, EndReason, ExamLog, Problem, Role, TeacherReview
-from src.teacher import MIN_PASSWORD, add_teacher_routes
+from src.teacher import MIN_PASSWORD, add_teacher_routes, simple_id
 
 ROOT = Path(__file__).parent.parent
 logger = logging.getLogger("exam")
@@ -65,7 +65,10 @@ class ExamRoom:
     def __init__(
         self, problems: dict[str, Problem], client: LLMClient, logs: Path, parallel: int = 1
     ) -> None:
-        self.problems = problems
+        own = exam.load_teacher_problems(logs)
+        # Replaced, never changed in place, so it can be read without the lock.
+        self.problems = own | problems
+        self._teacher_made = own.keys() - problems.keys()
         self.client = client
         self.logs = logs
         self._exams: dict[str, ExamLog] = {}
@@ -132,12 +135,13 @@ class ExamRoom:
         session_code: str = "",
         seat: int | None = None,
     ) -> ExamLog:
-        problem = self.problems.get(problem_id)
-        if problem is None:
-            raise HTTPException(404, "That problem does not exist.")
         minutes = None
-        # Checked and saved under one lock, so two quick clicks cannot both start.
+        # Checked and saved under one lock, so two quick clicks cannot both start,
+        # and a teacher cannot change the problem in between.
         with self._lock:
+            problem = self.problems.get(problem_id)
+            if problem is None:
+                raise HTTPException(404, "That problem does not exist.")
             if session_code:
                 session = self._open_session(session_code)
                 if problem_id not in session.problem_ids:
@@ -266,7 +270,51 @@ class ExamRoom:
             self._store_session(session.model_copy(update={"excused": codes}))
             return log
 
+    def list_problems(self) -> list[tuple[Problem, bool, bool]]:
+        """Every problem, whether a teacher added it, and whether it can still be changed."""
+        with self._lock:
+            used = self._used_problems()
+            return [
+                (p, p.id in self._teacher_made, p.id in self._teacher_made - used)
+                for p in self.problems.values()
+            ]
+
+    def add_problem(self, problem: Problem) -> Problem:
+        """Save a teacher's problem under a new id made from its title."""
+        with self._lock:
+            # The prefix keeps it apart from files added to problems/ later.
+            name = f"custom_{simple_id(problem.title) or 'problem'}"
+            taken = self.problems.keys() | self._used_problems()
+            number = 1
+            while (new_id := name if number == 1 else f"{name}_{number}") in taken:
+                number += 1
+            return self._store_problem(problem.model_copy(update={"id": new_id}))
+
+    def change_problem(self, problem: Problem) -> Problem:
+        with self._lock:
+            if problem.id not in self.problems:
+                raise HTTPException(404, "That problem does not exist.")
+            if problem.id not in self._teacher_made:
+                raise HTTPException(409, "This problem is built in. Copy it to make your own.")
+            # Its rubric and rules are needed to continue, mark and review those exams.
+            if problem.id in self._used_problems():
+                raise HTTPException(
+                    409, "A student has started this problem, so it can't be changed. Copy it."
+                )
+            return self._store_problem(problem)
+
     # The methods below need the lock to be held, except _work.
+
+    def _used_problems(self) -> set[str]:
+        return {log.problem_id for log in self._read_all("*.json").values()}
+
+    def _store_problem(self, problem: Problem) -> Problem:
+        folder = self.logs / "problems"
+        folder.mkdir(parents=True, exist_ok=True)
+        exam.write_json(problem, folder / f"{problem.id}.json")
+        self.problems = self.problems | {problem.id: problem}
+        self._teacher_made = self._teacher_made | {problem.id}
+        return problem
 
     def _open_session(self, session_code: str) -> ClassSession:
         session = self._sessions.get(session_code)

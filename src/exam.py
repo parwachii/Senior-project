@@ -5,6 +5,7 @@ memory. Calling `respond` or `grade_if_over` again after a failure or restart
 picks up at the step that was not finished.
 """
 
+import logging
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ from src.models import Action, CriterionGrade, ExamLog, Grade, Message, Problem,
 from src.state_machine import ExamStateMachine
 
 OnChange = Callable[[ExamLog], None]
+logger = logging.getLogger("exam")
 
 # When the time runs out, the page sends what the student has typed. This lets it arrive.
 GRACE = timedelta(seconds=10)
@@ -194,6 +196,18 @@ def save_log(log: ExamLog, directory: Path) -> Path:
     path = directory / f"{name}{'_' + log.code if log.code else ''}.json"
     write_json(log, path)
     return path
+
+
+def load_teacher_problems(logs: Path) -> dict[str, Problem]:
+    """Problems written on the teacher page. A broken file must not stop the others."""
+    problems = {}
+    for path in sorted((logs / "problems").glob("*.json")):
+        try:
+            problem = Problem.model_validate_json(path.read_text(encoding="utf-8"))
+            problems[problem.id] = problem
+        except ValueError:
+            logger.error("Skipped a problem that can't be read: %s", path.name)
+    return problems
 
 
 def write_json(data: BaseModel, path: Path) -> None:

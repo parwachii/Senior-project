@@ -25,6 +25,7 @@
       <h1>Exams</h1>
       <div class="actions">
         <a class="button" href="#sessions">Class sessions</a>
+        <a class="button" href="#problems">Problems</a>
         <a id="export" class="button secondary" href="/api/teacher/export.csv" download>Export CSV</a>
         <button id="sign-out" type="button" class="secondary">Sign out</button>
       </div>
@@ -81,6 +82,7 @@
       <fieldset>
         <legend>Problems</legend>
         <div id="session-problems"></div>
+        <p class="note"><a href="#problems/new">Write a new problem</a></p>
       </fieldset>
       <label for="session-minutes">Time limit in minutes (optional)</label>
       <input id="session-minutes" type="number" min="1" max="300" step="1" placeholder="No limit"
@@ -90,6 +92,75 @@
         exam is graded.</p>
       <button type="submit">Create and open</button>
       <p id="session-form-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <main id="problems-view" class="wide" hidden>
+    <p><a href="#">&larr; All exams</a></p>
+    <div class="row">
+      <h1>Problems</h1>
+      <a class="button" href="#problems/new">New problem</a>
+    </div>
+    <p class="note">Choose from these when you create a class session. Once a student has started a
+      problem it can't be changed, so everyone is marked the same way. Copy it to make a new
+      version.</p>
+    <p id="problems-saved" role="status"></p>
+    <p id="problems-error" class="error" role="alert"></p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Title</th><th>Rubric</th><th>Status</th><th></th></tr></thead>
+        <tbody id="problem-rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <main id="problem-view" class="wide" hidden>
+    <p><a href="#problems">&larr; Problems</a></p>
+    <h1 id="problem-heading"></h1>
+    <form id="problem-form">
+      <label for="problem-title">Title</label>
+      <input id="problem-title" required maxlength="80" autocomplete="off"
+        placeholder="Reverse a word" aria-describedby="title-help">
+      <p id="title-help" class="note">Students see this in the list of problems.</p>
+
+      <label for="problem-question">Question</label>
+      <textarea id="problem-question" rows="8" required maxlength="4000"
+        aria-describedby="question-help"></textarea>
+      <p id="question-help" class="note">Students see this first. Give the function's name, one or
+        two examples, and what they should explain.</p>
+
+      <label for="problem-answer">Model answer</label>
+      <textarea id="problem-answer" rows="8" required maxlength="4000"
+        aria-describedby="answer-help"></textarea>
+      <p id="answer-help" class="note">Students never see this. The AI marks against it, so check that
+        the code works. Below the code, you can list other correct ways and common mistakes.</p>
+
+      <fieldset aria-describedby="rubric-help">
+        <legend>Rubric</legend>
+        <p id="rubric-help" class="note">What earns points. Students never see this. The points must
+          add up to 10. Give each item a short English name.</p>
+        <div id="rubric-rows"></div>
+        <div class="row">
+          <button id="add-criterion" type="button" class="secondary">Add an item</button>
+          <p>Total <strong id="rubric-total" role="status"></strong></p>
+        </div>
+      </fieldset>
+
+      <fieldset aria-describedby="guidance-help">
+        <legend>Guidance for the examiner</legend>
+        <p id="guidance-help" class="note">How the AI examiner should ask at each level. Every student
+          starts at hard, and moves down a level when stuck twice in a row. The examiner reads this,
+          so don't write the answer here.</p>
+        <label for="tier-hard">Hard</label>
+        <textarea id="tier-hard" class="prose" rows="3" required maxlength="4000"></textarea>
+        <label for="tier-medium">Medium</label>
+        <textarea id="tier-medium" class="prose" rows="3" required maxlength="4000"></textarea>
+        <label for="tier-easy">Easy</label>
+        <textarea id="tier-easy" class="prose" rows="3" required maxlength="4000"></textarea>
+      </fieldset>
+
+      <button type="submit" id="save-problem"></button>
+      <p id="problem-error" class="error" role="alert"></p>
     </form>
   </main>
 

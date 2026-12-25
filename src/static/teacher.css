@@ -34,7 +34,7 @@ th { font-size: .85rem; color: var(--muted); white-space: nowrap; }
 .ai-note { margin-top: .5rem; padding-top: .5rem; border-top: 1px dashed var(--line); font-size: .85rem; color: var(--muted); }
 .text { white-space: pre-wrap; }
 pre { overflow-x: auto; font: .88rem/1.5 var(--mono); }
-#note { font-family: inherit; }
+#note, .prose { font-family: inherit; }
 details { margin-top: .75rem; }
 
 .gap { margin-top: 2rem; }
@@ -42,6 +42,21 @@ details { margin-top: .75rem; }
 #session-form { max-width: 32rem; margin-top: 0; }
 fieldset { margin: 0; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: 6px; }
 legend { padding: 0 .25rem; font-weight: 600; }
+#problem-form { max-width: 46rem; }
+#problem-form fieldset { display: grid; gap: .5rem; padding: .75rem 1rem 1rem; }
+#problem-form .note { margin-bottom: .5rem; }
+.rubric-row {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr) 5.5rem auto;
+  align-items: start;
+  gap: .5rem .75rem;
+  padding: .5rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.rubric-row label { font-size: .9rem; }
+.rubric-row :is(input, textarea) { display: block; font-size: 1rem; font-weight: 400; }
+.rubric-row button { margin-top: 1.4rem; }
+.row-actions { display: flex; gap: 1rem; }
 .check { display: flex; align-items: center; gap: .5rem; padding: .3rem 0; font-weight: 400; }
 .check input { width: auto; }
 .attempt { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: .75rem; }
@@ -49,4 +64,6 @@ legend { padding: 0 .25rem; font-weight: 600; }
 @media (max-width: 52rem) {
   .columns { grid-template-columns: minmax(0, 1fr); }
   #scoring { position: static; max-height: none; }
+  .rubric-row { grid-template-columns: minmax(0, 1fr); }
+  .rubric-row button { margin-top: 0; }
 }

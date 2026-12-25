@@ -18,6 +18,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.exam import load_teacher_problems
 from src.models import ExamLog, Problem
 from src.personas import PERSONAS
 
@@ -240,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
     logs = ROOT / "logs"
     try:
         if args.command == "export":
-            problems = load_problems(ROOT / "problems")
+            problems = load_teacher_problems(logs) | load_problems(ROOT / "problems")
             count = export(logs, problems, args.dir, args.personas, args.limit)
             print(f"Exported {count} exams to {args.dir}")
             print("Read transcripts.txt and fill in your_points in marks.csv.")

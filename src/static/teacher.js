@@ -2,12 +2,15 @@
 
 const $ = (id) => document.getElementById(id);
 const REFRESH_SECONDS = 5;
+const RUBRIC_POINTS = 10;
 const STATUS = { needs_review: "Needs review", approved: "Approved", unfinished: "Unfinished" };
 
 let exams = [];
 let sessions = [];
 let current = null;
 let unsaved = false;
+let editing = ""; // id of the problem being changed, or empty for a new one
+let savedProblem = "";
 
 async function api(path, method = "GET", body) {
   const options = { method };
@@ -40,7 +43,8 @@ function make(tag, className = "", text = "") {
 }
 
 function open(id) {
-  for (const view of ["sign-in-view", "list-view", "sessions-view", "exam-view"]) $(view).hidden = view !== id;
+  const views = ["sign-in-view", "list-view", "sessions-view", "problems-view", "problem-view", "exam-view"];
+  for (const view of views) $(view).hidden = view !== id;
 }
 
 function signIn(message = "") {
@@ -50,6 +54,9 @@ function signIn(message = "") {
   unsaved = false;
   $("rows").replaceChildren();
   $("session-rows").replaceChildren();
+  $("problem-rows").replaceChildren();
+  $("problem-form").reset();
+  $("rubric-rows").replaceChildren();
   $("messages").replaceChildren();
   $("sign-in-error").textContent = message;
   open("sign-in-view");
@@ -230,6 +237,132 @@ async function showSessions() {
   window.scrollTo(0, 0);
 }
 
+// ---- problems ----
+
+// General enough for any problem. A teacher gets better questions by making them specific.
+const NEW_PROBLEM = {
+  title: "",
+  question: "",
+  model_answer: "",
+  rubric: [
+    { id: "correctness", description: "The code gives the right result for every input.", points: 6 },
+    { id: "explanation", description: "Correctly explains how their code works.", points: 4 },
+  ],
+  tiers: {
+    hard: "Ask for any part of the question not answered yet. Give no hints.",
+    medium: "Take one part at a time. Ask how the student would do that part by hand, and what the code needs to remember or check.",
+    easy: "Use one very small example. Go through it one step at a time and ask what happens at each step, then ask for just that piece of code.",
+  },
+};
+
+function drawProblem(problem) {
+  const row = make("tr");
+  const actions = make("div", "row-actions");
+  const link = (text, action) => {
+    const node = make("a", "", text);
+    node.href = `#problems/${action}/${problem.id}`;
+    node.setAttribute("aria-label", `${text} ${problem.title}`);
+    actions.append(node);
+  };
+  if (problem.can_edit) link("Edit", "edit");
+  link("Copy", "copy");
+  const cell = make("td");
+  cell.append(actions);
+  row.append(
+    make("td", "", problem.title),
+    make("td", "", problem.rubric.map((c) => `${c.id} ${c.points}`).join(", ")),
+    make("td", "nowrap", !problem.added ? "Built in" : problem.can_edit ? "Added" : "Added, in use"),
+    cell,
+  );
+  return row;
+}
+
+async function showProblems(message = "") {
+  current = null;
+  $("problems-error").textContent = message;
+  $("problems-saved").textContent = savedProblem;
+  savedProblem = "";
+  try {
+    $("problem-rows").replaceChildren(...(await api("/problems")).map(drawProblem));
+  } catch (error) {
+    if (error.status === 401) return signIn();
+    $("problems-error").textContent = error.message;
+  }
+  open("problems-view");
+  window.scrollTo(0, 0);
+}
+
+function field(text, tag, values) {
+  const label = make("label", "", text);
+  label.append(Object.assign(make(tag), values));
+  return label;
+}
+
+function addCriterion(item = { id: "", description: "", points: "" }) {
+  const row = make("div", "rubric-row");
+  const remove = make("button", "secondary", "Remove");
+  remove.type = "button";
+  remove.addEventListener("click", () => {
+    row.remove();
+    unsaved = true;
+    drawRubricTotal();
+    $("add-criterion").focus();
+  });
+  row.append(
+    field("Name", "input", { name: "name", value: item.id, required: true, maxLength: 40 }),
+    field("What the student must show", "textarea",
+      { name: "description", value: item.description, required: true, maxLength: 500, rows: 2, className: "prose" }),
+    field("Points", "input",
+      { name: "points", type: "number", min: 1, max: RUBRIC_POINTS, step: 1, value: item.points, required: true }),
+    remove,
+  );
+  $("rubric-rows").append(row);
+  return row;
+}
+
+const readRubric = () => [...$("rubric-rows").children].map((row) => ({
+  name: row.querySelector("[name=name]").value,
+  description: row.querySelector("[name=description]").value,
+  points: Number(row.querySelector("[name=points]").value),
+}));
+
+function drawRubricTotal() {
+  const total = readRubric().reduce((sum, item) => sum + item.points, 0);
+  $("rubric-total").textContent = `${total} of ${RUBRIC_POINTS}`;
+  $("rubric-total").classList.toggle("error", total !== RUBRIC_POINTS);
+}
+
+// action: "new", "edit" or "copy"
+async function showProblem(action, id) {
+  current = null;
+  let problem = NEW_PROBLEM;
+  if (action !== "new") {
+    try {
+      problem = (await api("/problems")).find((p) => p.id === id);
+    } catch (error) {
+      if (error.status === 401) return signIn();
+      return showProblems(error.message);
+    }
+    if (!problem) return showProblems("That problem does not exist.");
+    if (action === "edit" && !problem.can_edit) {
+      return showProblems("That problem can't be changed. Copy it to make a new version.");
+    }
+  }
+  editing = action === "edit" ? id : "";
+  $("problem-heading").textContent = editing ? "Edit problem" : "New problem";
+  $("save-problem").textContent = editing ? "Save changes" : "Add problem";
+  $("problem-error").textContent = "";
+  $("problem-title").value = action === "copy" ? `${problem.title.slice(0, 73)} (copy)` : problem.title;
+  $("problem-question").value = problem.question;
+  $("problem-answer").value = problem.model_answer;
+  $("rubric-rows").replaceChildren();
+  problem.rubric.forEach(addCriterion);
+  for (const tier of ["hard", "medium", "easy"]) $("tier-" + tier).value = problem.tiers[tier];
+  drawRubricTotal();
+  open("problem-view");
+  window.scrollTo(0, 0);
+}
+
 // ---- one exam ----
 
 function drawMessage(message) {
@@ -334,7 +467,7 @@ async function showExam(id) {
 // The address decides what is shown, so the browser's Back button works.
 let address = location.hash;
 function route() {
-  if (unsaved && !confirm("Leave without saving this score?")) {
+  if (unsaved && !confirm("Leave without saving?")) {
     history.replaceState(null, "", address);
     return;
   }
@@ -342,6 +475,8 @@ function route() {
   address = location.hash || location.pathname;
   const id = decodeURIComponent(location.hash.slice(1));
   if (id === "sessions") return showSessions();
+  const [page, action, key] = id.split("/");
+  if (page === "problems") return action ? showProblem(action, key) : showProblems();
   return id ? showExam(id) : showList();
 }
 
@@ -380,6 +515,45 @@ $("session-form").addEventListener("submit", async (event) => {
     fail(error, $("session-form-error"));
   } finally {
     event.submitter.disabled = false;
+  }
+});
+
+$("add-criterion").addEventListener("click", () => {
+  unsaved = true;
+  addCriterion().querySelector("input").focus();
+});
+
+$("problem-form").addEventListener("input", () => {
+  unsaved = true;
+  drawRubricTotal();
+});
+
+$("problem-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("problem-error").textContent = "";
+  $("save-problem").disabled = true;
+  const title = $("problem-title").value.trim();
+  const body = {
+    title,
+    question: $("problem-question").value,
+    model_answer: $("problem-answer").value,
+    rubric: readRubric(),
+    tiers: Object.fromEntries(["hard", "medium", "easy"].map((t) => [t, $("tier-" + t).value])),
+  };
+  try {
+    if (editing) await api("/problems/" + editing, "PUT", body);
+    else await api("/problems", "POST", body);
+    unsaved = false;
+    savedProblem = editing ? `Saved "${title}".`
+      : `Added "${title}". You can now choose it when you create a class session.`;
+    location.hash = "#problems";
+  } catch (error) {
+    // Going to the sign-in page here would throw away everything the teacher wrote.
+    $("problem-error").textContent = error.status === 401
+      ? "You are signed out. Open the teacher page in a new tab, sign in there, then save again here."
+      : error.message;
+  } finally {
+    $("save-problem").disabled = false;
   }
 });
 

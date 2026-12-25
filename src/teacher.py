@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 import secrets
 import time
 from collections import defaultdict
@@ -11,7 +12,17 @@ from typing import TYPE_CHECKING, Annotated
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StringConstraints
 
-from src.models import ClassSession, EndReason, ExamLog, Problem, Role, TeacherReview
+from src.models import (
+    ClassSession,
+    Criterion,
+    EndReason,
+    ExamLog,
+    ExamRules,
+    Problem,
+    Role,
+    TeacherReview,
+    Tier,
+)
 
 if TYPE_CHECKING:
     from src.web import ExamRoom
@@ -22,6 +33,12 @@ MAX_MINUTES = 300
 SESSION_SECONDS = 8 * 60 * 60
 MAX_FAILURES = 5
 LOCKOUT_SECONDS = 60
+# The same for every problem, so scores and exam lengths can be compared.
+RUBRIC_POINTS = 10
+RULES = ExamRules(max_turns=5)
+
+Line = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
 
 
 class SignIns:
@@ -78,6 +95,60 @@ class SessionChange(BaseModel):
 
 class AttemptChange(BaseModel):
     another: bool
+
+
+class NewCriterion(BaseModel):
+    name: Line
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+    points: int
+
+
+class NewProblem(BaseModel):
+    title: Line
+    question: Text
+    model_answer: Text
+    rubric: list[NewCriterion]
+    tiers: dict[Tier, Text]
+
+
+def simple_id(text: str) -> str:
+    """Plain lower-case letters, digits and underscores, safe in file names and AI replies."""
+    return re.sub(r"[^a-z0-9]+", "_", text.lower())[:40].strip("_")
+
+
+def to_problem(new: NewProblem, problem_id: str = "new") -> Problem:
+    """Check a teacher's problem. The messages are shown on the page."""
+    texts = [new.title, new.question, new.model_answer, *new.tiers.values()]
+    texts += [text for c in new.rubric for text in (c.name, c.description)]
+    if not all(texts) or new.tiers.keys() != set(Tier):
+        raise HTTPException(422, "Fill in every box.")
+    points = [c.points for c in new.rubric]
+    if sum(points) != RUBRIC_POINTS or min(points) < 1:
+        raise HTTPException(
+            422, f"The rubric must add up to {RUBRIC_POINTS} points, with at least 1 for each item."
+        )
+    ids = [simple_id(c.name) or f"item_{n}" for n, c in enumerate(new.rubric, 1)]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(422, "Give each rubric item a different name.")
+    # The examiner reads the guidance, and must never be given the answer.
+    guidance = "\n".join(new.tiers.values())
+    for line in map(str.strip, new.model_answer.splitlines()):
+        if len(line) >= 10 and line in guidance:
+            raise HTTPException(
+                422, f'The examiner guidance contains part of the model answer: "{line}"'
+            )
+    return Problem(
+        id=problem_id,
+        title=new.title,
+        question=new.question,
+        model_answer=new.model_answer,
+        rubric=[
+            Criterion(id=i, description=c.description, points=c.points)
+            for i, c in zip(ids, new.rubric)
+        ],
+        tiers=new.tiers,
+        rules=RULES,
+    )
 
 
 def status_of(log: ExamLog) -> str:
@@ -271,6 +342,23 @@ def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
     @app.put("/api/teacher/sessions/{code}", dependencies=teacher_only)
     def change_session(code: str, body: SessionChange) -> dict:
         return show_session(room.set_open(code, body.is_open))
+
+    @app.get("/api/teacher/problems", dependencies=teacher_only)
+    def list_problems() -> list[dict]:
+        return [
+            p.model_dump(exclude={"rules"}) | {"added": added, "can_edit": can_edit}
+            for p, added, can_edit in room.list_problems()
+        ]
+
+    @app.post("/api/teacher/problems", status_code=201, dependencies=teacher_only)
+    def add_problem(body: NewProblem) -> dict:
+        return {"id": room.add_problem(to_problem(body)).id}
+
+    @app.put("/api/teacher/problems/{problem_id}", dependencies=teacher_only)
+    def change_problem(problem_id: str, body: NewProblem) -> dict:
+        if not re.fullmatch(r"[\w-]+", problem_id):
+            raise HTTPException(404, "That problem does not exist.")
+        return {"id": room.change_problem(to_problem(body, problem_id)).id}
 
     @app.get("/api/teacher/export.csv", dependencies=teacher_only)
     def export(session: str = "") -> Response:

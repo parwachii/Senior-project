@@ -32,7 +32,8 @@ It is meant for basic Python courses, for practice and for quizzes with a teache
 ### For the teacher
 
 1. Sign in at `/teacher` and create a **class session**: a name, one or more problems and, if you
-   want one, a time limit.
+   want one, a time limit. Use the problems that come with the project, or write your own on the
+   **Problems** page.
 2. Give the class the 6-character code.
 3. Follow the list of exams, which updates by itself every 5 seconds. When exams are finished, read
    each transcript, change or approve the score for each rubric item, and add a private note if
@@ -131,6 +132,7 @@ One model plays three separate roles. Each role is given only what it needs:
 | The saved exam file holds the whole exam. | The server can stop at any step and continue from the file. |
 | The number of students answered at once is a setting (`LLM_PARALLEL`). | Ollama normally answers one request at a time, but online models can take many. Waiting students see how many others are ahead of them. |
 | The teacher's score is stored beside the AI's score. | The AI's draft is never overwritten, so the two can be compared later. |
+| A teacher's problem can't be changed once a student has started it. | Everyone is marked against the same rubric. Copying it makes a new version. |
 | JSON files and plain HTML, CSS and JavaScript. | There is no database or build step to set up, and saved exams are easy to read. |
 
 ### Files
@@ -148,7 +150,7 @@ One model plays three separate roles. Each role is given only what it needs:
 | [`src/main.py`](src/main.py) | Command-line version of the exam. Unlike the student page, it shows the score |
 | [`src/personas.py`](src/personas.py) | Test exams taken by simulated students |
 | [`src/marking.py`](src/marking.py) | Compares AI scores with scores given by a person |
-| [`problems/`](problems) | Seven problems, one YAML file each |
+| [`problems/`](problems) | The seven built-in problems, one YAML file each |
 | [`tests/`](tests) | Automated tests |
 
 ### Saved data
@@ -157,18 +159,32 @@ One model plays three separate roles. Each role is given only what it needs:
 |---|---|
 | `logs/*.json` | One file per exam: student, transcript with times, evaluator notes, AI grade and teacher review |
 | `logs/sessions/*.json` | One file per class session |
+| `logs/problems/*.json` | One file per problem written on the teacher page |
 | `logs/personas/` | Exams taken by simulated students |
 | `marking/` | Files for marking by hand |
 | `.env` | Model settings and the teacher password |
 
-These contain student work or secrets, so Git ignores them. **Nothing backs them up automatically.**
+These contain student work, quiz answers or secrets, so Git ignores them. **Nothing backs them up automatically.**
 
-### Problem files
+### Problems
 
-Each problem file contains the question, a model answer, a rubric with points, guidance for each
-level, and the rules (starting level, stuck limit and number of answers). To add a problem, copy
-[`problems/remove_duplicates.yaml`](problems/remove_duplicates.yaml), change it and restart the
-server. The examiner reads the level guidance, so the answer must not be written there.
+Each problem has a question, a model answer, a rubric with points, guidance for the examiner at each
+level, and the rules (starting level, stuck limit and number of answers).
+
+**On the teacher page.** Open **Problems**, then choose **New problem**, or **Copy** next to an
+existing one. The page fills in general guidance for the examiner, which works better once it is made
+specific to the problem. It then checks that:
+
+- every box is filled in and the rubric adds up to 10 points
+- the examiner's guidance contains no line of the model answer, because the examiner reads it
+
+Every problem written there starts at hard and allows 5 answers, like the built-in ones. It can be
+changed until a student starts it. The page does not run the model answer, so check that it is right:
+the AI marks against it.
+
+**As a file.** The built-in problems are files, so they can't be changed on the page. To add one, copy
+[`problems/remove_duplicates.yaml`](problems/remove_duplicates.yaml), change it, add an example of
+its results to `CASES` in [`tests/test_problems.py`](tests/test_problems.py), and restart the server.
 
 ### Security
 
@@ -237,9 +253,9 @@ server after changing it.
 
 ## Testing
 
-**Automated tests.** All 164 tests pass. They use a fake AI model, so they check the program's own
-behaviour: the rules, saving and resuming, time limits, attempts, access, export and answering several
-students at once. They do not check how good the AI's judgement is.
+**Automated tests.** All 192 tests pass. They use a fake AI model, so they check the program's own
+behaviour: the rules, saving and resuming, time limits, attempts, access, problems written by a
+teacher, export and answering several students at once. They do not check how good the AI's judgement is.
 
 **Simulated class.** 30 students used the real server at the same time, with a fake AI that took 0.2
 seconds per request. The class took 31 seconds with `LLM_PARALLEL=1` and 5 seconds with
@@ -278,7 +294,8 @@ about scores in the middle, or about real students, who are less predictable tha
 - There is one shared teacher password, not separate accounts.
 
 **Features**
-- Problems are edited as files, not on the teacher page.
+- Problems written on the teacher page can't be deleted there. One that a student has started can only
+  be copied.
 - Class sessions can be closed and reopened, but not renamed, edited or deleted. The time limit can't
   be changed later, and one student can't be given extra time.
 - A full class has only been simulated with a fake AI, not tried with real students or a real model.
