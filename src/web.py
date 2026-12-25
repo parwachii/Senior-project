@@ -25,7 +25,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 from src import exam
 from src.llm import LLMClient, LLMError, OpenAIClient
@@ -47,11 +47,6 @@ MAX_ANSWER = 8000
 
 def new_code(length: int) -> str:
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(length))
-
-
-def same_student(a: str, b: str) -> bool:
-    """65-1234 and 651234 are the same student."""
-    return a.replace("-", "") == b.replace("-", "")
 
 
 class ExamRoom:
@@ -95,7 +90,12 @@ class ExamRoom:
         self._worker.shutdown(wait=False, cancel_futures=True)
 
     def start(
-        self, problem_id: str, student: str, student_id: str = "", session_code: str = ""
+        self,
+        problem_id: str,
+        student: str,
+        student_id: str = "",
+        session_code: str = "",
+        seat: int | None = None,
     ) -> ExamLog:
         problem = self.problems.get(problem_id)
         if problem is None:
@@ -114,6 +114,7 @@ class ExamRoom:
                 new_code(CODE_LENGTH),
                 student_id,
                 session_code,
+                seat,
             )
             self._store(log)
         return log
@@ -242,7 +243,7 @@ class ExamRoom:
             if (
                 log.session == session.code
                 and log.problem_id == problem_id
-                and same_student(log.student_id, student_id)
+                and log.student_id == student_id
                 and log.code not in session.excused
             ):
                 # The exam code is not given out: anyone can type a classmate's ID.
@@ -339,6 +340,8 @@ class ExamRoom:
         return {
             "code": log.code,
             "student": log.student,
+            "student_id": log.student_id,
+            "seat": log.seat,
             "session": log.session,
             "title": problem.title,
             "status": status,
@@ -350,22 +353,22 @@ class ExamRoom:
         }
 
 
-def tidy_id(value: object) -> object:
-    """Remove spaces, and turn full-width characters into ordinary ones."""
-    if not isinstance(value, str):
-        return value
-    return "".join(unicodedata.normalize("NFKC", value).split()).upper()
+def tidy_number(text: str) -> str:
+    """Remove spaces and dashes, and turn Thai or full-width digits into 0-9."""
+    digits = (str(unicodedata.decimal(c)) if c.isdecimal() else c for c in text)
+    return re.sub(r"[\s-]", "", "".join(digits))
+
+
+Number = Annotated[str, StringConstraints(max_length=30), AfterValidator(tidy_number)]
 
 
 class NewExam(BaseModel):
     student: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
-    ]
+        str, StringConstraints(strip_whitespace=True, max_length=80)
+    ] = ""  # not asked for in a class session, where the ID and seat are used
     problem_id: str
-    # Plain letters and digits, so one ID cannot be typed in several look-alike ways.
-    student_id: Annotated[
-        str, BeforeValidator(tidy_id), Field(pattern=r"^([A-Z0-9][A-Z0-9-]*)?$", max_length=30)
-    ] = ""
+    student_id: Number = ""
+    seat: Number = ""
     session: str = ""
 
 
@@ -420,9 +423,17 @@ def create_app(room: ExamRoom, teacher_password: str = "") -> FastAPI:
     def start(new: NewExam) -> dict:
         if needs_session and not new.session:
             raise HTTPException(403, "Enter your class code first.")
-        if new.session and not new.student_id:
-            raise HTTPException(422, "Please enter your student ID.")
-        log = room.start(new.problem_id, new.student, new.student_id, new.session)
+        if not new.session:
+            if not new.student:
+                raise HTTPException(422, "Please enter your name.")
+            return {"code": room.start(new.problem_id, new.student).code}
+        if not re.fullmatch(r"[0-9]{10}", new.student_id):
+            raise HTTPException(422, "Your student ID must be exactly 10 digits.")
+        if not re.fullmatch(r"0*[1-9][0-9]{0,2}", new.seat):
+            raise HTTPException(422, "Your seat number must be from 1 to 999.")
+        log = room.start(
+            new.problem_id, new.student, new.student_id, new.session, int(new.seat)
+        )
         return {"code": log.code}
 
     @app.get("/api/exams/{code}")

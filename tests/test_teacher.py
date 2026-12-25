@@ -22,7 +22,7 @@ def web(tmp_path):
     with TestClient(create_app(room, PASSWORD)) as test_client:
         # With the teacher page on, every student needs a class session.
         session = room.create_session("Section 1", [PROBLEM.id])
-        test_client.joined = {"session": session.code, "student_id": "65-001"}
+        test_client.joined = {"session": session.code, "student_id": "6534458723", "seat": "10"}
         yield test_client
 
 
@@ -176,7 +176,7 @@ def test_unknown_exams_and_broken_files(web, tmp_path):
 
 
 def test_csv_export(web):
-    start(web, student='=HYPERLINK("http://x")', session=web.joined["session"], student_id="2")
+    start(web, student='=HYPERLINK("http://x")', **(web.joined | {"student_id": "6534458724"}))
     finish_exam(web)
     sign_in(web)
     finished = next(e for e in web.get("/api/teacher/exams").json() if e["student"] == "Ann")

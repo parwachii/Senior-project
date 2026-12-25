@@ -25,12 +25,15 @@
       <button id="change-class" type="button" class="secondary">Use another code</button>
     </div>
     <form id="start-form" hidden>
-      <label for="student">Your name</label>
-      <input id="student" required maxlength="80" autocomplete="off">
+      <div id="name-field" class="field">
+        <label for="student">Your name</label>
+        <input id="student" maxlength="80" autocomplete="off">
+      </div>
       <div id="id-field" class="field">
-        <label for="student-id">Student ID</label>
-        <input id="student-id" maxlength="30" autocomplete="off" spellcheck="false"
-          pattern="\s*[A-Za-z0-9][A-Za-z0-9 \-]*" title="Letters, numbers and dashes only">
+        <label for="student-id">Student ID (10 digits)</label>
+        <input id="student-id" maxlength="30" autocomplete="off" inputmode="numeric">
+        <label for="seat">Seat number</label>
+        <input id="seat" maxlength="10" autocomplete="off" inputmode="numeric">
       </div>
       <label for="problem">Problem</label>
       <select id="problem" required></select>

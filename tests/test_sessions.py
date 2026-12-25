@@ -31,8 +31,8 @@ def create(web, name="Section 1", problems=(PROBLEM.id,)) -> str:
     return response.json()["code"]
 
 
-def try_start(web, session, student_id="65-001", problem_id=PROBLEM.id):
-    body = {"student": "Ann", "student_id": student_id, "session": session}
+def try_start(web, session, student_id="6534458723", problem_id=PROBLEM.id, seat="10"):
+    body = {"student_id": student_id, "seat": seat, "session": session}
     return web.post("/api/exams", json=body | {"problem_id": problem_id})
 
 
@@ -58,13 +58,16 @@ def test_students_see_only_their_sessions_problems(web):
     assert try_start(web, session).status_code == 201
 
 
-def test_a_class_code_and_id_are_required(web):
+def test_a_class_code_id_and_seat_are_required(web):
     session = create(web)
     assert try_start(web, "").status_code == 403
     assert try_start(web, "WRONG2").status_code == 404
     assert web.get("/api/sessions/WRONG2").status_code == 404
-    for bad in ("", "  ", "65/001", "-65", "๖๕๐๐๑", "6" * 31):
+    for bad in ("", "  ", "653445872", "65344587231", "653445872A", "6" * 31):
         assert try_start(web, session, bad).status_code == 422, bad
+    assert "10 digits" in try_start(web, session, "123").json()["detail"]
+    for bad in ("", "0", "1000", "A1", "1.5"):
+        assert try_start(web, session, seat=bad).status_code == 422, bad
     assert web.get("/api/teacher/exams").json() == []
 
 
@@ -75,7 +78,7 @@ def test_no_class_code_is_needed_when_the_teacher_page_is_off(tmp_path):
         start(web)
 
 
-@pytest.mark.parametrize("same_id", ["65-001", "65001", " 65 001 ", "６５００１"])
+@pytest.mark.parametrize("same_id", ["6534458723", "653445-8723", " 65 3445 8723 ", "๖๕๓๔๔๕๘๗๒๓", "６５３４４５８７２３"])
 def test_one_attempt_however_the_id_is_typed(web, same_id):
     session = create(web, problems=PROBLEMS)
     code = try_start(web, session).json()["code"]
@@ -84,7 +87,7 @@ def test_one_attempt_however_the_id_is_typed(web, same_id):
     assert "already started" in refused.json()["detail"]
     assert code not in refused.text  # it would let a classmate into this exam
 
-    assert try_start(web, session, "65-002").status_code == 201
+    assert try_start(web, session, "6534458724").status_code == 201
     assert try_start(web, session, problem_id=OTHER.id).status_code == 201
     assert try_start(web, create(web, "Section 2")).status_code == 201
 
@@ -125,11 +128,11 @@ def test_closing_stops_new_exams_but_started_ones_can_finish(web):
     code = try_start(web, session).json()["code"]
     assert set_open(web, session, False).json()["is_open"] is False
     assert web.get(f"/api/sessions/{session}").status_code == 409
-    assert try_start(web, session, "65-002").status_code == 409
+    assert try_start(web, session, "6534458724").status_code == 409
     send(web, code)
     wait_for(web, code, "finished")
     set_open(web, session, True)
-    assert try_start(web, session, "65-002").status_code == 201
+    assert try_start(web, session, "6534458724").status_code == 201
 
 
 def test_sessions_and_attempts_survive_a_restart(web, tmp_path):
@@ -138,12 +141,12 @@ def test_sessions_and_attempts_survive_a_restart(web, tmp_path):
     set_open(web, closed, False)
     first = try_start(web, session).json()["code"]
     set_another(web, first, True)
-    try_start(web, session, "65-002")
+    try_start(web, session, "6534458724")
     (tmp_path / "sessions" / "broken.json").write_text("{")
 
     with TestClient(create_app(ExamRoom(PROBLEMS, WebClient(), tmp_path), PASSWORD)) as later:
         assert try_start(later, closed).status_code == 409
-        assert try_start(later, session, "65-002").status_code == 409
+        assert try_start(later, session, "6534458724").status_code == 409
         assert try_start(later, session).status_code == 201
 
 
@@ -170,14 +173,15 @@ def test_session_routes_need_a_sign_in(web):
 
 def test_csv_can_be_one_session_or_all(web):
     one, two = create(web, "B class"), create(web, "A class")
-    for session, student_id in ((one, "2"), (two, "9"), (one, "1")):
-        try_start(web, session, student_id)
+    a, b, c = "6500000001", "6500000002", "6500000003"
+    for session, student_id, seat in ((one, a, "10"), (two, c, "1"), (one, b, "๐9")):
+        assert try_start(web, session, student_id, seat=seat).status_code == 201
 
     def export(query=""):
         response = web.get("/api/teacher/export.csv" + query)
         rows = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
-        return [(r["session"], r["student_id"]) for r in rows]
+        return [(r["session"], r["seat"], r["student_id"]) for r in rows]
 
-    assert export() == [("A class", "9"), ("B class", "1"), ("B class", "2")]
-    assert export(f"?session={one}") == [("B class", "1"), ("B class", "2")]
+    assert export() == [("A class", "1", c), ("B class", "9", b), ("B class", "10", a)]
+    assert export(f"?session={one}") == [("B class", "9", b), ("B class", "10", a)]
     assert export("?session=nope%0d%0aX") == []

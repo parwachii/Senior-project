@@ -93,6 +93,7 @@ def summary(exam_id: str, log: ExamLog, room: "ExamRoom") -> dict:
         "id": exam_id,
         "student": log.student,
         "student_id": log.student_id,
+        "seat": log.seat,
         "session": log.session,
         "session_name": session.name if session else "",
         # False once a teacher has allowed another attempt in its place.
@@ -165,13 +166,14 @@ def to_csv(rows: list[dict], notes: dict[str, str]) -> str:
     out = io.StringIO(newline="")
     writer = csv.writer(out)
     writer.writerow(
-        ["session", "student_id", "student", "problem", "started_utc", "counts", "status", "final_score", "ai_draft_score"]
+        ["session", "seat", "student_id", "student", "problem", "started_utc", "counts", "status", "final_score", "ai_draft_score"]
         + ["max_score", "answers", "pasted_chars", "teacher_note", "exam_id"]
     )
     for r in rows:
         writer.writerow(
             [
                 spreadsheet_safe(r["session_name"] or r["session"]),
+                r["seat"],
                 r["student_id"],
                 spreadsheet_safe(r["student"]),
                 spreadsheet_safe(r["title"]),
@@ -273,7 +275,15 @@ def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
         items, notes = rows()
         items = [r for r in items if not session or r["session"] == session]
         # Code as well as name, so two sessions with the same name stay apart.
-        items.sort(key=lambda r: (r["session_name"], r["session"], r["student_id"], r["title"]))
+        items.sort(
+            key=lambda r: (
+                r["session_name"],
+                r["session"],
+                r["seat"] or 0,
+                r["student_id"],
+                r["title"],
+            )
+        )
         # An unknown code matches nothing, so only a real one is put in the header.
         suffix = f"-{session}" if items and session else ""
         name = f"exam-scores{suffix}-{datetime.now():%Y-%m-%d}.csv"

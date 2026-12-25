@@ -64,6 +64,9 @@ function fail(error, box) {
 const when = (iso) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
+// Class sessions use IDs; command-line and practice exams have a name or nothing.
+const who = (e) => [e.student_id, e.student].filter(Boolean).join(" ") || "(no name)";
+
 // ---- list ----
 
 function drawList() {
@@ -77,12 +80,12 @@ function drawList() {
   $("rows").replaceChildren(...shown.map((e) => {
     const row = make("tr");
     const name = make("td");
-    const link = make("a", "", e.student || "(no name)");
+    const link = make("a", "", who(e));
     link.href = "#" + e.id;
     name.append(link);
     row.append(
       name,
-      make("td", "nowrap", e.student_id || "–"),
+      make("td", "number", e.seat ?? "–"),
       make("td", "", e.session_name || e.session || "–"),
       make("td", "", e.counts ? e.title : e.title + " (not counted)"),
       make("td", "nowrap", when(e.started_at)),
@@ -247,9 +250,9 @@ function drawAttempt() {
 }
 
 function drawExam() {
-  $("exam-title").textContent = `${current.student || "(no name)"}: ${current.title}`;
+  $("exam-title").textContent = `${who(current)}: ${current.title}`;
   $("exam-info").textContent = [
-    current.student_id ? "ID " + current.student_id : "",
+    current.seat ? "Seat " + current.seat : "",
     current.session_name || current.session,
     STATUS[current.status],
     "Started " + when(current.started_at),

@@ -31,12 +31,14 @@ def start_exam(
     code: str = "",
     student_id: str = "",
     session: str = "",
+    seat: int | None = None,
 ) -> ExamLog:
     now = datetime.now(UTC)
     state = ExamStateMachine(problem).state
     return ExamLog(
         student=student,
         student_id=student_id,
+        seat=seat,
         session=session,
         code=code,
         problem_id=problem.id,

@@ -160,6 +160,7 @@ class ExamLog(StrictModel):
 
     student: str = ""
     student_id: str = ""
+    seat: int | None = None
     session: str = ""  # code of the class session, if there was one
     code: str = ""  # lets a web student get back to their exam
     problem_id: str
