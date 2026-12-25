@@ -6,12 +6,12 @@ import secrets
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
-from src.models import ExamLog, Problem, Role, TeacherReview
+from src.models import ClassSession, ExamLog, Problem, Role, TeacherReview
 
 if TYPE_CHECKING:
     from src.web import ExamRoom
@@ -23,7 +23,7 @@ MAX_FAILURES = 5
 LOCKOUT_SECONDS = 60
 
 
-class Sessions:
+class SignIns:
     """Signed-in teachers. Kept in memory, so a restart signs everyone out."""
 
     def __init__(self, password: str) -> None:
@@ -63,6 +63,21 @@ class NewReview(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+class NewSession(BaseModel):
+    name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+    ]
+    problem_ids: list[str]
+
+
+class SessionChange(BaseModel):
+    is_open: bool
+
+
+class AttemptChange(BaseModel):
+    another: bool
+
+
 def status_of(log: ExamLog) -> str:
     if log.review:
         return "approved"
@@ -71,11 +86,17 @@ def status_of(log: ExamLog) -> str:
     return "unfinished"
 
 
-def summary(exam_id: str, log: ExamLog, problems: dict[str, Problem]) -> dict:
-    problem = problems.get(log.problem_id)
+def summary(exam_id: str, log: ExamLog, room: "ExamRoom") -> dict:
+    problem = room.problems.get(log.problem_id)
+    session = room.all_sessions().get(log.session)
     return {
         "id": exam_id,
         "student": log.student,
+        "student_id": log.student_id,
+        "session": log.session,
+        "session_name": session.name if session else "",
+        # False once a teacher has allowed another attempt in its place.
+        "counts": not session or log.code not in session.excused,
         "title": problem.title if problem else log.problem_id,
         "started_at": log.started_at,
         "finished_at": log.finished_at,
@@ -88,8 +109,9 @@ def summary(exam_id: str, log: ExamLog, problems: dict[str, Problem]) -> dict:
     }
 
 
-def detail(exam_id: str, log: ExamLog, problems: dict[str, Problem]) -> dict:
-    problem = problems.get(log.problem_id)
+def detail(exam_id: str, log: ExamLog, room: "ExamRoom") -> dict:
+    problem = room.problems.get(log.problem_id)
+    session = room.all_sessions().get(log.session)
     graded = {c.criterion_id: c for c in log.grade.criteria} if log.grade else {}
     # The problem file may have been edited or removed since the exam.
     can_score = problem is not None and {c.id for c in problem.rubric} == graded.keys()
@@ -100,7 +122,9 @@ def detail(exam_id: str, log: ExamLog, problems: dict[str, Problem]) -> dict:
         evaluation = next(evaluations, None) if m.role is Role.STUDENT else None
         message["ai_note"] = evaluation.rationale if evaluation else ""
         messages.append(message)
-    return summary(exam_id, log, problems) | {
+    return summary(exam_id, log, room) | {
+        "code": log.code,  # for a student who lost it
+        "another_attempt": log.code in session.excused if session else None,
         "messages": messages,
         "feedback": log.grade.feedback if log.grade else None,
         "error": log.error,
@@ -141,15 +165,18 @@ def to_csv(rows: list[dict], notes: dict[str, str]) -> str:
     out = io.StringIO(newline="")
     writer = csv.writer(out)
     writer.writerow(
-        ["student", "problem", "started_utc", "status", "final_score", "ai_draft_score"]
+        ["session", "student_id", "student", "problem", "started_utc", "counts", "status", "final_score", "ai_draft_score"]
         + ["max_score", "answers", "pasted_chars", "teacher_note", "exam_id"]
     )
     for r in rows:
         writer.writerow(
             [
+                spreadsheet_safe(r["session_name"] or r["session"]),
+                r["student_id"],
                 spreadsheet_safe(r["student"]),
                 spreadsheet_safe(r["title"]),
                 f"{r['started_at']:%Y-%m-%d %H:%M}",
+                "yes" if r["counts"] else "no",
                 r["status"],
                 "" if r["final_score"] is None else f"{r['final_score']:g}",
                 "" if r["ai_score"] is None else r["ai_score"],
@@ -164,19 +191,25 @@ def to_csv(rows: list[dict], notes: dict[str, str]) -> str:
 
 
 def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
-    sessions = Sessions(password)
+    sign_ins = SignIns(password)
 
     def signed_in(request: Request) -> None:
-        if not sessions.is_valid(request.cookies.get(COOKIE)):
+        if not sign_ins.is_valid(request.cookies.get(COOKIE)):
             raise HTTPException(401, "Please sign in.")
 
     teacher_only = [Depends(signed_in)]
 
     def rows() -> tuple[list[dict], dict[str, str]]:
         logs = room.all_logs()
-        items = [summary(exam_id, log, room.problems) for exam_id, log in logs.items()]
+        items = [summary(exam_id, log, room) for exam_id, log in logs.items()]
         items.sort(key=lambda r: r["started_at"], reverse=True)
         return items, {i: log.review.note if log.review else "" for i, log in logs.items()}
+
+    def show_session(session: ClassSession) -> dict:
+        titles = [room.problems[i].title for i in session.problem_ids if i in room.problems]
+        return session.model_dump(include={"code", "name", "is_open", "created_at"}) | {
+            "problems": titles
+        }
 
     @app.post("/api/teacher/sign-in", status_code=204)
     def sign_in(body: SignIn, request: Request, response: Response) -> None:
@@ -184,7 +217,7 @@ def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
         # Not marked "secure", because the page runs on plain HTTP on a local network.
         response.set_cookie(
             COOKIE,
-            sessions.sign_in(body.password, address),
+            sign_ins.sign_in(body.password, address),
             max_age=SESSION_SECONDS,
             httponly=True,
             samesite="strict",
@@ -193,7 +226,7 @@ def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
 
     @app.post("/api/teacher/sign-out", status_code=204)
     def sign_out(request: Request, response: Response) -> None:
-        sessions.sign_out(request.cookies.get(COOKIE))
+        sign_ins.sign_out(request.cookies.get(COOKIE))
         response.delete_cookie(COOKIE, path="/api/teacher")
 
     @app.get("/api/teacher/exams", dependencies=teacher_only)
@@ -202,24 +235,50 @@ def add_teacher_routes(app: FastAPI, room: "ExamRoom", password: str) -> None:
 
     @app.get("/api/teacher/exams/{exam_id}", dependencies=teacher_only)
     def read_exam(exam_id: str) -> dict:
-        return detail(exam_id, room.one_log(exam_id), room.problems)
+        return detail(exam_id, room.one_log(exam_id), room)
 
     @app.put("/api/teacher/exams/{exam_id}/review", dependencies=teacher_only)
     def review_exam(exam_id: str, body: NewReview) -> dict:
         log = room.one_log(exam_id)
-        if not detail(exam_id, log, room.problems)["can_score"]:
+        if not detail(exam_id, log, room)["can_score"]:
             raise HTTPException(409, "This exam can't be scored.")
         check_points(body.points, room.problems[log.problem_id])
         review = TeacherReview(
             points=body.points, note=body.note.strip(), reviewed_at=datetime.now(UTC)
         )
-        return detail(exam_id, room.save_review(exam_id, review), room.problems)
+        return detail(exam_id, room.save_review(exam_id, review), room)
+
+    @app.put("/api/teacher/exams/{exam_id}/attempt", dependencies=teacher_only)
+    def change_attempt(exam_id: str, body: AttemptChange) -> dict:
+        return detail(exam_id, room.set_excused(exam_id, body.another), room)
+
+    @app.get("/api/teacher/sessions", dependencies=teacher_only)
+    def list_sessions() -> dict:
+        found = sorted(room.all_sessions().values(), key=lambda s: s.created_at, reverse=True)
+        return {
+            "sessions": [show_session(s) for s in found],
+            "problems": [{"id": p.id, "title": p.title} for p in room.problems.values()],
+        }
+
+    @app.post("/api/teacher/sessions", status_code=201, dependencies=teacher_only)
+    def create_session(body: NewSession) -> dict:
+        return show_session(room.create_session(body.name, body.problem_ids))
+
+    @app.put("/api/teacher/sessions/{code}", dependencies=teacher_only)
+    def change_session(code: str, body: SessionChange) -> dict:
+        return show_session(room.set_open(code, body.is_open))
 
     @app.get("/api/teacher/export.csv", dependencies=teacher_only)
-    def export() -> Response:
-        name = f"exam-scores-{datetime.now():%Y-%m-%d}.csv"
+    def export(session: str = "") -> Response:
+        items, notes = rows()
+        items = [r for r in items if not session or r["session"] == session]
+        # Code as well as name, so two sessions with the same name stay apart.
+        items.sort(key=lambda r: (r["session_name"], r["session"], r["student_id"], r["title"]))
+        # An unknown code matches nothing, so only a real one is put in the header.
+        suffix = f"-{session}" if items and session else ""
+        name = f"exam-scores{suffix}-{datetime.now():%Y-%m-%d}.csv"
         return Response(
-            to_csv(*rows()),
+            to_csv(items, notes),
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{name}"'},
         )

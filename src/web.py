@@ -12,8 +12,10 @@ import re
 import secrets
 import socket
 import sys
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from typing import Annotated
@@ -23,11 +25,11 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 
 from src import exam
 from src.llm import LLMClient, LLMError, OpenAIClient
-from src.models import ExamLog, Problem, Role, TeacherReview
+from src.models import ClassSession, ExamLog, Problem, Role, TeacherReview
 from src.teacher import MIN_PASSWORD, add_teacher_routes
 
 ROOT = Path(__file__).parent.parent
@@ -39,7 +41,17 @@ mimetypes.add_type("text/javascript", ".js")
 # No 0/O, 1/I/L: students may have to copy the code by hand.
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 CODE_LENGTH = 10
+SESSION_CODE_LENGTH = 6  # short, because a whole class types it from the board
 MAX_ANSWER = 8000
+
+
+def new_code(length: int) -> str:
+    return "".join(secrets.choice(CODE_ALPHABET) for _ in range(length))
+
+
+def same_student(a: str, b: str) -> bool:
+    """65-1234 and 651234 are the same student."""
+    return a.replace("-", "") == b.replace("-", "")
 
 
 class ExamRoom:
@@ -58,6 +70,13 @@ class ExamRoom:
         self._failed: set[str] = set()
         self._lock = Lock()
         self._worker = ThreadPoolExecutor(max_workers=1)
+        self._sessions: dict[str, ClassSession] = {}
+        for path in (logs / "sessions").glob("*.json"):
+            try:
+                session = ClassSession.model_validate_json(path.read_text(encoding="utf-8"))
+                self._sessions[session.code] = session
+            except ValueError:
+                logger.error("Skipped a class session that can't be read: %s", path.name)
 
     def warm_up(self) -> None:
         """Load the model now, so the first student does not wait for it."""
@@ -75,15 +94,43 @@ class ExamRoom:
         # Unfinished work is already saved and continues after a restart.
         self._worker.shutdown(wait=False, cancel_futures=True)
 
-    def start(self, problem_id: str, student: str) -> ExamLog:
+    def start(
+        self, problem_id: str, student: str, student_id: str = "", session_code: str = ""
+    ) -> ExamLog:
         problem = self.problems.get(problem_id)
         if problem is None:
             raise HTTPException(404, "That problem does not exist.")
-        code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
-        log = exam.start_exam(problem, self.client.model, student, code)
+        # Checked and saved under one lock, so two quick clicks cannot both start.
         with self._lock:
+            if session_code:
+                session = self._open_session(session_code)
+                if problem_id not in session.problem_ids:
+                    raise HTTPException(404, "That problem is not part of this class session.")
+                self._check_attempts(session, problem_id, student_id)
+            log = exam.start_exam(
+                problem,
+                self.client.model,
+                student,
+                new_code(CODE_LENGTH),
+                student_id,
+                session_code,
+            )
             self._store(log)
         return log
+
+    def join(self, session_code: str) -> dict:
+        """What a student sees after entering a class code."""
+        with self._lock:
+            session = self._open_session(session_code)
+            return {
+                "code": session.code,
+                "name": session.name,
+                "problems": [
+                    {"id": i, "title": self.problems[i].title}
+                    for i in session.problem_ids
+                    if i in self.problems
+                ],
+            }
 
     def view(self, code: str) -> dict:
         """Everything a student may see about their exam."""
@@ -114,15 +161,8 @@ class ExamRoom:
 
     def all_logs(self) -> dict[str, ExamLog]:
         """Every saved exam by file name, including command-line ones. For teachers."""
-        logs = {}
-        # Locked, because Windows cannot replace a file while it is being read.
         with self._lock:
-            for path in self.logs.glob("*.json"):
-                try:
-                    logs[path.stem] = self._read(path)
-                except ValueError:
-                    logger.warning("Skipped a file that is not an exam: %s", path.name)
-        return logs
+            return self._read_all("*.json")
 
     def one_log(self, exam_id: str) -> ExamLog:
         with self._lock:
@@ -136,12 +176,92 @@ class ExamRoom:
             if not exam.is_finished(log):
                 raise HTTPException(409, "Only finished exams can be scored.")
             log.review = review
-            exam.write_log(log, path)
+            exam.write_json(log, path)
             if log.code in self._exams:
                 self._exams[log.code] = log
             return log
 
+    def all_sessions(self) -> dict[str, ClassSession]:
+        with self._lock:
+            return dict(self._sessions)
+
+    def create_session(self, name: str, problem_ids: list[str]) -> ClassSession:
+        if not problem_ids or not set(problem_ids) <= self.problems.keys():
+            raise HTTPException(422, "Choose at least one problem from the list.")
+        with self._lock:
+            code = new_code(SESSION_CODE_LENGTH)
+            while code in self._sessions:
+                code = new_code(SESSION_CODE_LENGTH)
+            session = ClassSession(
+                code=code,
+                name=name,
+                problem_ids=list(dict.fromkeys(problem_ids)),
+                created_at=datetime.now(UTC),
+            )
+            return self._store_session(session)
+
+    def set_open(self, session_code: str, is_open: bool) -> ClassSession:
+        with self._lock:
+            session = self._sessions.get(session_code)
+            if session is None:
+                raise HTTPException(404, "That class session does not exist.")
+            return self._store_session(session.model_copy(update={"is_open": is_open}))
+
+    def set_excused(self, exam_id: str, excused: bool) -> ExamLog:
+        """Stop counting an exam as the student's attempt, or count it again."""
+        with self._lock:
+            log = self._read(self._path(exam_id))
+            session = self._sessions.get(log.session)
+            if session is None:
+                raise HTTPException(409, "This exam is not part of a class session.")
+            codes = [c for c in session.excused if c != log.code]
+            if excused:
+                codes.append(log.code)
+            self._store_session(session.model_copy(update={"excused": codes}))
+            return log
+
     # The methods below need the lock to be held, except _work.
+
+    def _open_session(self, session_code: str) -> ClassSession:
+        session = self._sessions.get(session_code)
+        if session is None:
+            raise HTTPException(404, "No class has that code. Check it with your teacher.")
+        if not session.is_open:
+            raise HTTPException(409, "This class session is closed.")
+        return session
+
+    def _store_session(self, session: ClassSession) -> ClassSession:
+        folder = self.logs / "sessions"
+        folder.mkdir(parents=True, exist_ok=True)
+        exam.write_json(session, folder / f"{session.code}.json")
+        self._sessions[session.code] = session
+        return session
+
+    def _check_attempts(self, session: ClassSession, problem_id: str, student_id: str) -> None:
+        for log in self._read_all(f"*_{problem_id}_*.json").values():
+            if (
+                log.session == session.code
+                and log.problem_id == problem_id
+                and same_student(log.student_id, student_id)
+                and log.code not in session.excused
+            ):
+                # The exam code is not given out: anyone can type a classmate's ID.
+                raise HTTPException(
+                    409,
+                    "This student ID has already finished this problem. Ask your teacher if you need another attempt."
+                    if exam.is_finished(log)
+                    else "This student ID has already started this problem. Continue it below with its exam code, or ask your teacher.",
+                )
+
+    def _read_all(self, pattern: str) -> dict[str, ExamLog]:
+        # Needs the lock, because Windows cannot replace a file while it is being read.
+        logs = {}
+        for path in self.logs.glob(pattern):
+            try:
+                logs[path.stem] = self._read(path)
+            except ValueError:
+                logger.warning("Skipped a file that is not an exam: %s", path.name)
+        return logs
 
     def _path(self, exam_id: str) -> Path:
         path = self.logs / f"{exam_id}.json"
@@ -219,6 +339,7 @@ class ExamRoom:
         return {
             "code": log.code,
             "student": log.student,
+            "session": log.session,
             "title": problem.title,
             "status": status,
             "ahead": self._queue.index(log.code) if log.code in self._queue else 0,
@@ -229,11 +350,23 @@ class ExamRoom:
         }
 
 
+def tidy_id(value: object) -> object:
+    """Remove spaces, and turn full-width characters into ordinary ones."""
+    if not isinstance(value, str):
+        return value
+    return "".join(unicodedata.normalize("NFKC", value).split()).upper()
+
+
 class NewExam(BaseModel):
     student: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
     ]
     problem_id: str
+    # Plain letters and digits, so one ID cannot be typed in several look-alike ways.
+    student_id: Annotated[
+        str, BeforeValidator(tidy_id), Field(pattern=r"^([A-Z0-9][A-Z0-9-]*)?$", max_length=30)
+    ] = ""
+    session: str = ""
 
 
 class NewAnswer(BaseModel):
@@ -245,7 +378,12 @@ class NewAnswer(BaseModel):
 
 
 def create_app(room: ExamRoom, teacher_password: str = "") -> FastAPI:
-    """Without a teacher password, the teacher page stays switched off."""
+    """Without a teacher password, the teacher page stays switched off.
+
+    Class sessions are made there, so without it anyone can practise any problem.
+    With it, students need a class code.
+    """
+    needs_session = bool(teacher_password)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -267,12 +405,25 @@ def create_app(room: ExamRoom, teacher_password: str = "") -> FastAPI:
         return response
 
     @app.get("/api/problems")
-    def list_problems() -> list[dict]:
-        return [{"id": p.id, "title": p.title} for p in room.problems.values()]
+    def list_problems() -> dict:
+        shown = [] if needs_session else room.problems.values()
+        return {
+            "needs_session": needs_session,
+            "problems": [{"id": p.id, "title": p.title} for p in shown],
+        }
+
+    @app.get("/api/sessions/{code}")
+    def join(code: str) -> dict:
+        return room.join(code)
 
     @app.post("/api/exams", status_code=201)
     def start(new: NewExam) -> dict:
-        return {"code": room.start(new.problem_id, new.student).code}
+        if needs_session and not new.session:
+            raise HTTPException(403, "Enter your class code first.")
+        if new.session and not new.student_id:
+            raise HTTPException(422, "Please enter your student ID.")
+        log = room.start(new.problem_id, new.student, new.student_id, new.session)
+        return {"code": log.code}
 
     @app.get("/api/exams/{code}")
     def view(code: str) -> dict:

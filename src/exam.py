@@ -10,6 +10,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pydantic import BaseModel
+
 from src import agents
 from src.llm import LLMClient, LLMError
 from src.models import Action, ExamLog, Message, Problem, Role
@@ -22,11 +24,20 @@ class StudentQuit(Exception):
     """Raised by the answer callback when the student stops early."""
 
 
-def start_exam(problem: Problem, model: str, student: str = "", code: str = "") -> ExamLog:
+def start_exam(
+    problem: Problem,
+    model: str,
+    student: str = "",
+    code: str = "",
+    student_id: str = "",
+    session: str = "",
+) -> ExamLog:
     now = datetime.now(UTC)
     state = ExamStateMachine(problem).state
     return ExamLog(
         student=student,
+        student_id=student_id,
+        session=session,
         code=code,
         problem_id=problem.id,
         model=model,
@@ -137,12 +148,12 @@ def save_log(log: ExamLog, directory: Path) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{log.started_at:%Y%m%dT%H%M%S_%f}_{log.problem_id}"
     path = directory / f"{name}{'_' + log.code if log.code else ''}.json"
-    write_log(log, path)
+    write_json(log, path)
     return path
 
 
-def write_log(log: ExamLog, path: Path) -> None:
+def write_json(data: BaseModel, path: Path) -> None:
     # Replace in one step, so a crash while saving cannot leave half a file.
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(log.model_dump_json(indent=2), encoding="utf-8")
+    temporary.write_text(data.model_dump_json(indent=2), encoding="utf-8")
     os.replace(temporary, path)

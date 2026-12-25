@@ -47,8 +47,9 @@ def serve(tmp_path):
         web.__exit__(None, None, None)
 
 
-def start(web) -> str:
-    response = web.post("/api/exams", json={"student": " Ann ", "problem_id": PROBLEM.id})
+def start(web, **extra) -> str:
+    body = {"student": " Ann ", "problem_id": PROBLEM.id, **extra}
+    response = web.post("/api/exams", json=body)
     assert response.status_code == 201
     return response.json()["code"]
 

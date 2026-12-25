@@ -22,7 +22,8 @@ body {
 main { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
 h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 .5rem; }
 h2 { font-size: 1.15rem; margin: 0 0 .5rem; }
-form { display: grid; gap: .5rem; margin: 1.25rem 0; }
+form, .field { display: grid; gap: .5rem; }
+form { margin: 1.25rem 0; }
 label { font-weight: 600; }
 input, select, textarea, button { font: inherit; color: inherit; }
 input, select, textarea {
@@ -47,7 +48,7 @@ button.secondary { background: transparent; color: var(--accent); }
 button:disabled { opacity: .55; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 summary { cursor: pointer; color: var(--accent); }
-code, #code { font-family: var(--mono); }
+code, #code, #class-code { font-family: var(--mono); }
 .note { color: var(--muted); font-size: .9rem; margin: 0; }
 .error { color: var(--error); }
 .error:empty, #status:empty { display: none; }

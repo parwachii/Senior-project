@@ -13,9 +13,25 @@
     <h1>Python exam</h1>
     <p>An AI examiner will ask you about one problem. If you get stuck, say so and
       it will move to smaller steps. Your answers are saved for your teacher.</p>
-    <form id="start-form">
+    <form id="join-form" hidden>
+      <label for="class-code">Class code</label>
+      <input id="class-code" required autocomplete="off" autocapitalize="characters"
+        spellcheck="false" aria-describedby="class-help">
+      <p id="class-help" class="note">Your teacher will give you this code.</p>
+      <button type="submit">Join class</button>
+    </form>
+    <div id="joined" class="row" hidden>
+      <h2 id="class-name"></h2>
+      <button id="change-class" type="button" class="secondary">Use another code</button>
+    </div>
+    <form id="start-form" hidden>
       <label for="student">Your name</label>
       <input id="student" required maxlength="80" autocomplete="off">
+      <div id="id-field" class="field">
+        <label for="student-id">Student ID</label>
+        <input id="student-id" maxlength="30" autocomplete="off" spellcheck="false"
+          pattern="\s*[A-Za-z0-9][A-Za-z0-9 \-]*" title="Letters, numbers and dashes only">
+      </div>
       <label for="problem">Problem</label>
       <select id="problem" required></select>
       <button type="submit">Start exam</button>

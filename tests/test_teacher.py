@@ -20,6 +20,9 @@ def web(tmp_path):
     client = WebClient([evaluation(met=ALL)] * 3, [report()] * 3)
     room = ExamRoom({PROBLEM.id: PROBLEM}, client, tmp_path)
     with TestClient(create_app(room, PASSWORD)) as test_client:
+        # With the teacher page on, every student needs a class session.
+        session = room.create_session("Section 1", [PROBLEM.id])
+        test_client.joined = {"session": session.code, "student_id": "65-001"}
         yield test_client
 
 
@@ -28,7 +31,7 @@ def sign_in(web, password=PASSWORD):
 
 
 def finish_exam(web) -> str:
-    code = start(web)
+    code = start(web, **web.joined)
     send(web, code, pasted_chars=9)
     wait_for(web, code, "finished")
     return code
@@ -142,7 +145,7 @@ def test_bad_points_are_refused(web, tmp_path, points):
 
 
 def test_unfinished_exam_can_be_read_but_not_scored(web):
-    start(web)
+    start(web, **web.joined)
     sign_in(web)
     row = only_exam(web)
     assert row["status"] == "unfinished"
@@ -173,8 +176,7 @@ def test_unknown_exams_and_broken_files(web, tmp_path):
 
 
 def test_csv_export(web):
-    problem = {"problem_id": PROBLEM.id}
-    web.post("/api/exams", json={"student": '=HYPERLINK("http://x")', **problem})
+    start(web, student='=HYPERLINK("http://x")', session=web.joined["session"], student_id="2")
     finish_exam(web)
     sign_in(web)
     finished = next(e for e in web.get("/api/teacher/exams").json() if e["student"] == "Ann")

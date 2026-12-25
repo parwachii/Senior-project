@@ -143,10 +143,24 @@ class TeacherReview(StrictModel):
         return sum(self.points.values())
 
 
+class ClassSession(StrictModel):
+    """A quiz a teacher opens for one class. Students join it with its code."""
+
+    code: str
+    name: str
+    problem_ids: list[str]
+    is_open: bool = True  # closing stops new exams; started ones can be finished
+    created_at: datetime
+    # Exams a teacher chose not to count, which gives the student another attempt.
+    excused: list[str] = Field(default_factory=list)  # exam codes
+
+
 class ExamLog(StrictModel):
     """Everything saved to logs/ for one exam, finished or not."""
 
     student: str = ""
+    student_id: str = ""
+    session: str = ""  # code of the class session, if there was one
     code: str = ""  # lets a web student get back to their exam
     problem_id: str
     model: str

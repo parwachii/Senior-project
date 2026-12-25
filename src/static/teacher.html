@@ -24,12 +24,16 @@
     <div class="row">
       <h1>Exams</h1>
       <div class="actions">
-        <a class="button" href="/api/teacher/export.csv" download>Export CSV</a>
+        <a class="button" href="#sessions">Class sessions</a>
+        <a id="export" class="button secondary" href="/api/teacher/export.csv" download>Export CSV</a>
         <button id="sign-out" type="button" class="secondary">Sign out</button>
       </div>
     </div>
     <div class="filters">
-      <label>Search <input id="search" type="search" placeholder="Student or problem"></label>
+      <label>Search <input id="search" type="search" placeholder="Name, ID or problem"></label>
+      <label>Class session
+        <select id="session-filter"></select>
+      </label>
       <label>Show
         <select id="filter">
           <option value="">All exams</option>
@@ -44,7 +48,7 @@
     <div class="scroll">
       <table>
         <thead>
-          <tr><th>Student</th><th>Problem</th><th>Started</th><th>Status</th>
+          <tr><th>Student</th><th>ID</th><th>Class session</th><th>Problem</th><th>Started</th><th>Status</th>
             <th class="number">Answers</th><th class="number">AI draft</th>
             <th class="number">Final</th></tr>
         </thead>
@@ -54,10 +58,42 @@
     <p id="list-error" class="error" role="alert"></p>
   </main>
 
+  <main id="sessions-view" class="wide" hidden>
+    <p><a href="#">&larr; All exams</a></p>
+    <h1>Class sessions</h1>
+    <p class="note">Students join an open session with its code. Each student ID gets one attempt
+      per problem. Closing a session stops new exams, but students who already started can finish.</p>
+    <p id="sessions-error" class="error" role="alert"></p>
+    <div id="sessions-table" class="scroll">
+      <table>
+        <thead>
+          <tr><th>Name</th><th>Code</th><th>Problems</th><th>Created</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody id="session-rows"></tbody>
+      </table>
+    </div>
+    <h2 class="gap">New session</h2>
+    <form id="session-form">
+      <label for="session-name">Name</label>
+      <input id="session-name" required maxlength="80" autocomplete="off"
+        placeholder="Section 1, Quiz 1">
+      <fieldset>
+        <legend>Problems</legend>
+        <div id="session-problems"></div>
+      </fieldset>
+      <button type="submit">Create and open</button>
+      <p id="session-form-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
   <main id="exam-view" class="wide" hidden>
     <p><a href="#">&larr; All exams</a></p>
     <h1 id="exam-title"></h1>
     <p id="exam-info" class="note"></p>
+    <div id="attempt" class="attempt">
+      <p id="attempt-text" class="note"></p>
+      <button id="attempt-button" type="button" class="secondary"></button>
+    </div>
     <div class="columns">
       <section>
         <h2>Transcript</h2>

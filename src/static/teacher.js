@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 const STATUS = { needs_review: "Needs review", approved: "Approved", unfinished: "Unfinished" };
 
 let exams = [];
+let sessions = [];
 let current = null;
 let unsaved = false;
 
@@ -38,14 +39,16 @@ function make(tag, className = "", text = "") {
 }
 
 function open(id) {
-  for (const view of ["sign-in-view", "list-view", "exam-view"]) $(view).hidden = view !== id;
+  for (const view of ["sign-in-view", "list-view", "sessions-view", "exam-view"]) $(view).hidden = view !== id;
 }
 
 function signIn(message = "") {
   exams = [];
+  sessions = [];
   current = null;
   unsaved = false;
   $("rows").replaceChildren();
+  $("session-rows").replaceChildren();
   $("messages").replaceChildren();
   $("sign-in-error").textContent = message;
   open("sign-in-view");
@@ -66,9 +69,11 @@ const when = (iso) =>
 function drawList() {
   const search = $("search").value.trim().toLowerCase();
   const filter = $("filter").value;
+  const session = $("session-filter").value;
   const shown = exams.filter((e) =>
     (!filter || e.status === filter) &&
-    `${e.student} ${e.title}`.toLowerCase().includes(search));
+    (!session || e.session === session) &&
+    `${e.student} ${e.student_id} ${e.title}`.toLowerCase().includes(search));
   $("rows").replaceChildren(...shown.map((e) => {
     const row = make("tr");
     const name = make("td");
@@ -77,9 +82,11 @@ function drawList() {
     name.append(link);
     row.append(
       name,
-      make("td", "", e.title),
-      make("td", "", when(e.started_at)),
-      make("td", "status-" + e.status, STATUS[e.status]),
+      make("td", "nowrap", e.student_id || "–"),
+      make("td", "", e.session_name || e.session || "–"),
+      make("td", "", e.counts ? e.title : e.title + " (not counted)"),
+      make("td", "nowrap", when(e.started_at)),
+      make("td", "nowrap status-" + e.status, STATUS[e.status]),
       make("td", "number", e.answers),
       make("td", "number", e.ai_score === null ? "–" : `${e.ai_score}/${e.max_score}`),
       make("td", "number", e.final_score === null ? "–" : `${e.final_score}/${e.max_score}`),
@@ -92,11 +99,30 @@ function drawList() {
     : "No exams yet.";
 }
 
+// Two sessions can share a name, so the code is shown too.
+function drawSessionFilter() {
+  const chosen = $("session-filter").value;
+  $("session-filter").replaceChildren(
+    new Option("All", ""),
+    ...sessions.map((s) => new Option(`${s.name} (${s.code})`, s.code)));
+  $("session-filter").value = sessions.some((s) => s.code === chosen) ? chosen : "";
+  drawExportLink();
+}
+
+function drawExportLink() {
+  const session = $("session-filter").value;
+  $("export").href = "/api/teacher/export.csv" + (session ? "?session=" + session : "");
+  $("export").textContent = session ? "Export this session" : "Export CSV";
+}
+
 async function showList() {
   current = null;
   $("list-error").textContent = "";
   try {
-    exams = await api("/exams");
+    const [foundExams, found] = await Promise.all([api("/exams"), api("/sessions")]);
+    exams = foundExams;
+    sessions = found.sessions;
+    drawSessionFilter();
     drawList();
     open("list-view");
   } catch (error) {
@@ -106,6 +132,65 @@ async function showList() {
       $("list-error").textContent = error.message;
     }
   }
+}
+
+// ---- class sessions ----
+
+function drawSession(session) {
+  const row = make("tr");
+  const code = make("td");
+  code.append(make("span", "class-code", session.code));
+  const action = make("td");
+  const button = make("button", "secondary", session.is_open ? "Close" : "Reopen");
+  button.type = "button";
+  button.setAttribute("aria-label", `${button.textContent} ${session.name}`);
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    $("sessions-error").textContent = "";
+    try {
+      const changed = await api("/sessions/" + session.code, "PUT", { is_open: !session.is_open });
+      row.replaceWith(drawSession(changed));
+    } catch (error) {
+      button.disabled = false;
+      fail(error, $("sessions-error"));
+    }
+  });
+  action.append(button);
+  row.append(
+    make("td", "", session.name),
+    code,
+    make("td", "", session.problems.join(", ")),
+    make("td", "nowrap", when(session.created_at)),
+    make("td", "nowrap", session.is_open ? "Open" : "Closed"),
+    action,
+  );
+  return row;
+}
+
+function drawProblemChoice(problem) {
+  const label = make("label", "check");
+  const box = make("input");
+  box.type = "checkbox";
+  box.value = problem.id;
+  label.append(box, problem.title);
+  return label;
+}
+
+async function showSessions() {
+  current = null;
+  $("sessions-error").textContent = "";
+  $("session-form-error").textContent = "";
+  try {
+    const found = await api("/sessions");
+    $("sessions-table").hidden = !found.sessions.length;
+    $("session-rows").replaceChildren(...found.sessions.map(drawSession));
+    $("session-problems").replaceChildren(...found.problems.map(drawProblemChoice));
+  } catch (error) {
+    if (error.status === 401) return signIn();
+    $("sessions-error").textContent = error.message;
+  }
+  open("sessions-view");
+  window.scrollTo(0, 0);
 }
 
 // ---- one exam ----
@@ -152,17 +237,30 @@ function drawTotal() {
   $("total").textContent = `${total} / ${current.max_score} (AI draft: ${current.ai_score})`;
 }
 
+function drawAttempt() {
+  $("attempt").hidden = current.another_attempt === null;
+  $("attempt-text").textContent = current.another_attempt
+    ? "This exam doesn't count as the student's attempt, so they can start this problem again."
+    : "This exam is the student's one attempt at this problem.";
+  $("attempt-button").textContent = current.another_attempt
+    ? "Count this attempt" : "Allow another attempt";
+}
+
 function drawExam() {
   $("exam-title").textContent = `${current.student || "(no name)"}: ${current.title}`;
   $("exam-info").textContent = [
+    current.student_id ? "ID " + current.student_id : "",
+    current.session_name || current.session,
     STATUS[current.status],
     "Started " + when(current.started_at),
-    `${current.answers} answers`,
+    `${current.answers} ${current.answers === 1 ? "answer" : "answers"}`,
     current.pasted_chars ? `${current.pasted_chars} characters pasted` : "",
+    current.code ? "Exam code " + current.code : "",
     current.error ? "Stopped: " + current.error : "",
   ].filter(Boolean).join(" · ");
   $("messages").replaceChildren(...current.messages.map(drawMessage));
 
+  drawAttempt();
   $("score-form").hidden = !current.can_score;
   $("no-score").textContent = current.can_score ? ""
     : current.status === "unfinished" ? "This exam isn't finished, so there is nothing to score."
@@ -205,6 +303,7 @@ function route() {
   unsaved = false;
   address = location.hash || location.pathname;
   const id = decodeURIComponent(location.hash.slice(1));
+  if (id === "sessions") return showSessions();
   return id ? showExam(id) : showList();
 }
 
@@ -216,7 +315,47 @@ window.addEventListener("beforeunload", (event) => {
 });
 $("search").addEventListener("input", drawList);
 $("filter").addEventListener("change", drawList);
+$("session-filter").addEventListener("change", () => {
+  drawExportLink();
+  drawList();
+});
 $("reload").addEventListener("click", showList);
+
+$("session-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const boxes = [...$("session-problems").querySelectorAll("input:checked")];
+  if (!boxes.length) {
+    $("session-form-error").textContent = "Choose at least one problem.";
+    return;
+  }
+  event.submitter.disabled = true;
+  try {
+    await api("/sessions", "POST",
+      { name: $("session-name").value, problem_ids: boxes.map((box) => box.value) });
+    $("session-name").value = "";
+    await showSessions();
+  } catch (error) {
+    fail(error, $("session-form-error"));
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
+
+// Leaves the scoring form alone, so unsaved points are not lost.
+$("attempt-button").addEventListener("click", async () => {
+  $("exam-error").textContent = "";
+  $("attempt-button").disabled = true;
+  try {
+    const changed = await api(`/exams/${encodeURIComponent(current.id)}/attempt`, "PUT",
+      { another: !current.another_attempt });
+    current.another_attempt = changed.another_attempt;
+    drawAttempt();
+  } catch (error) {
+    fail(error, $("exam-error"));
+  } finally {
+    $("attempt-button").disabled = false;
+  }
+});
 
 $("sign-in-form").addEventListener("submit", async (event) => {
   event.preventDefault();

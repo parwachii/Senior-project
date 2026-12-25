@@ -4,6 +4,8 @@ const $ = (id) => document.getElementById(id);
 const POLL_MS = 1500;
 const WAITING = ["thinking", "grading"];
 
+let needsSession = false;
+let session = null; // the class this student joined
 let code = null;
 let exam = null;
 let pasted = 0;
@@ -56,6 +58,24 @@ function showStart(message = "") {
   $("start-view").hidden = false;
   $("start-error").textContent = message;
   $("messages").replaceChildren();
+  $("join-form").hidden = !needsSession || session !== null;
+  $("joined").hidden = session === null;
+  $("start-form").hidden = needsSession && session === null;
+  $("id-field").hidden = !needsSession;
+  $("student-id").required = needsSession;
+}
+
+function listProblems(problems) {
+  $("problem").replaceChildren(...problems.map((p) => new Option(p.title, p.id)));
+}
+
+const tidyCode = (text) => text.replace(/[\s-]/g, "").toUpperCase();
+
+async function join(classCode) {
+  session = await api("/sessions/" + encodeURIComponent(classCode));
+  $("class-name").textContent = session.name;
+  listProblems(session.problems);
+  showStart();
 }
 
 function addMessage({ role, content }) {
@@ -158,11 +178,30 @@ async function busy(button, errorBox, action) {
 
 // ---- events ----
 
+$("join-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  busy(event.submitter, $("start-error"), async () => {
+    await join(tidyCode($("class-code").value));
+    $("class-code").value = "";
+    $("student").focus();
+  });
+});
+
+$("change-class").addEventListener("click", () => {
+  session = null;
+  showStart();
+  $("class-code").focus();
+});
+
 $("start-form").addEventListener("submit", (event) => {
   event.preventDefault();
   busy(event.submitter, $("start-error"), async () => {
     const body = { student: $("student").value.trim(), problem_id: $("problem").value };
     if (!body.student) throw new Error("Please enter your name.");
+    if (session) {
+      body.session = session.code;
+      body.student_id = $("student-id").value;
+    }
     remember((await api("/exams", body)).code);
     await refresh();
   });
@@ -170,7 +209,7 @@ $("start-form").addEventListener("submit", (event) => {
 
 $("resume-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  remember($("code").value.replace(/[\s-]/g, "").toUpperCase());
+  remember(tidyCode($("code").value));
   busy(event.submitter, $("start-error"), refresh).then(() => {
     if (exam) $("code").value = "";
   });
@@ -201,10 +240,13 @@ $("answer-form").addEventListener("submit", (event) => {
 $("retry").addEventListener("click", () =>
   busy($("retry"), $("exam-error"), async () => show(await api(`/exams/${code}/retry`, {}))));
 
-$("leave").addEventListener("click", () => {
+$("leave").addEventListener("click", async () => {
+  const classCode = exam.session;
   forget();
-  $("student").value = "";
+  if (!classCode) $("student").value = "";
   showStart();
+  // Go back to the class, where there may be another problem to do.
+  if (classCode && !session) await join(classCode).catch(() => {}); // it may be closed
 });
 
 const answer = $("answer");
@@ -238,9 +280,9 @@ answer.addEventListener("keydown", (event) => {
 
 (async () => {
   try {
-    for (const problem of await api("/problems")) {
-      $("problem").append(new Option(problem.title, problem.id));
-    }
+    const found = await api("/problems");
+    needsSession = found.needs_session;
+    listProblems(found.problems);
   } catch (error) {
     showStart(error.message);
     return;
