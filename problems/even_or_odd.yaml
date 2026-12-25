@@ -1,0 +1,56 @@
+# Topic idea: https://github.com/The-Future-Root/python-practice (text is original).
+id: even_or_odd
+title: Even or odd
+
+question: |
+  Write a Python function `even_or_odd(n)` that takes a whole number and
+  returns the text "even" or "odd".
+
+  Examples: even_or_odd(4) returns "even", even_or_odd(7) returns "odd"
+
+  Then explain how your check works, and say what your function returns for 0
+  and why.
+
+# Hidden from the student and the examiner.
+model_answer: |
+  def even_or_odd(n):
+      if n % 2 == 0:
+          return "even"
+      return "odd"
+
+  n % 2 is the remainder after dividing by 2. Even numbers leave 0 and odd
+  numbers leave 1. 0 % 2 is 0, so 0 is even. Negative numbers work too, because
+  -3 % 2 is 1 in Python. Checking the last digit or using n & 1 is also valid.
+  Common mistakes: using / instead of %, and printing instead of returning.
+
+# Hidden from the student and the examiner.
+rubric:
+  - id: correctness
+    description: The check gives the right result for both even and odd numbers.
+    points: 4
+  - id: returns_text
+    description: Returns the text "even" or "odd", rather than printing it or returning True/False.
+    points: 2
+  - id: explanation
+    description: Correctly explains why their check separates even from odd numbers.
+    points: 2
+  - id: zero
+    description: Says the function returns "even" for 0, with a correct reason.
+    points: 2
+
+# The examiner reads this. Do not put the answer here.
+tiers:
+  hard: |
+    Ask for any part of the question not answered yet: the code, how the check
+    works, or the result for 0. Give no hints.
+  medium: |
+    Take one part at a time. Ask what happens when you share 7 things equally
+    between two people, and how code could detect that.
+  easy: |
+    Use the numbers 4 and 5 only. Ask what is left over when each is divided by
+    2, then ask for just the one line of code that checks this.
+
+rules:
+  start_tier: hard
+  stuck_limit: 2   # consecutive stuck turns before difficulty drops
+  max_turns: 5     # hard cap on student answers

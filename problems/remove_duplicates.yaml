@@ -1,0 +1,59 @@
+id: remove_duplicates
+title: Remove duplicates while keeping order
+
+question: |
+  Write a Python function `remove_duplicates(items)` that takes a list and
+  returns a new list with the duplicates removed. Keep the first occurrence of
+  each value, in the original order. You may assume all values are hashable.
+
+  Example: remove_duplicates([3, 1, 3, 2, 1]) returns [3, 1, 2]
+
+  Explain your approach and its time complexity.
+
+# Hidden from the student and the examiner.
+model_answer: |
+  def remove_duplicates(items):
+      seen = set()
+      result = []
+      for item in items:
+          if item not in seen:
+              seen.add(item)
+              result.append(item)
+      return result
+
+  Average O(n) time, because set membership checks are O(1) on average, and
+  O(n) extra space. `list(dict.fromkeys(items))` is an equally valid answer.
+  Checking `item not in result` is correct, but O(n^2).
+
+# Hidden from the student and the examiner.
+rubric:
+  - id: correctness
+    description: Returns each distinct value exactly once.
+    points: 4
+  - id: order
+    description: Keeps the first occurrence of each value in the original order.
+    points: 2
+  - id: efficiency
+    description: Uses a set or dict (or equivalent) for average O(n) time.
+    points: 2
+  - id: complexity
+    description: Correctly states and justifies the time complexity of their own solution.
+    points: 2
+
+# How the examiner should pitch its questions at each difficulty.
+# Do not put the answer here: the examiner reads this.
+tiers:
+  hard: |
+    Ask the full question. Give no hints. Probe reasoning, edge cases and
+    efficiency.
+  medium: |
+    Break the problem into smaller steps. Ask how the student would know whether
+    a value has already appeared, without naming a data structure.
+  easy: |
+    Work through one small example such as [3, 1, 3] by hand, one item at a time.
+    Ask what should happen at each step, then ask for just that piece of code.
+
+rules:
+  start_tier: hard
+  stuck_limit: 2   # consecutive stuck turns before difficulty drops
+  max_turns: 5     # hard cap on student answers

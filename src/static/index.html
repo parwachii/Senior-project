@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Python exam</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main id="start-view" hidden>
+    <h1>Python exam</h1>
+    <p>An AI examiner will ask you about one problem. If you get stuck, say so and
+      it will move to smaller steps. Your answers are saved for your teacher.</p>
+    <form id="start-form">
+      <label for="student">Your name</label>
+      <input id="student" required maxlength="80" autocomplete="off">
+      <label for="problem">Problem</label>
+      <select id="problem" required></select>
+      <button type="submit">Start exam</button>
+    </form>
+    <details>
+      <summary>Continue an exam you already started</summary>
+      <form id="resume-form">
+        <label for="code">Exam code</label>
+        <input id="code" required autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button type="submit" class="secondary">Continue</button>
+      </form>
+    </details>
+    <p id="start-error" class="error" role="alert"></p>
+  </main>
+
+  <div id="exam-view" hidden>
+    <header>
+      <div>
+        <h1 id="title"></h1>
+        <p id="who"></p>
+      </div>
+      <div class="meta">
+        <span id="progress"></span>
+        <span>Exam code <code id="exam-code"></code></span>
+      </div>
+    </header>
+    <main>
+      <ol id="messages" aria-live="polite"></ol>
+      <p id="status" role="status"></p>
+      <section id="result" hidden>
+        <h2>Exam finished</h2>
+        <p id="feedback"></p>
+        <p class="note">This feedback was written by an AI and can be wrong. Your teacher has the
+          final say.</p>
+        <button id="leave" type="button">Back to start</button>
+      </section>
+      <button id="retry" type="button" hidden>Try again</button>
+      <form id="answer-form" hidden>
+        <label for="answer">Your answer</label>
+        <textarea id="answer" rows="8" maxlength="8000" spellcheck="false"
+          aria-describedby="answer-help"></textarea>
+        <div class="row">
+          <p id="answer-help" class="note">Tab indents. Press Esc, then Tab, to leave the box.
+            Ctrl+Enter sends.</p>
+          <button type="submit">Send answer</button>
+        </div>
+      </form>
+      <p id="exam-error" class="error" role="alert"></p>
+    </main>
+  </div>
+</body>
+</html>

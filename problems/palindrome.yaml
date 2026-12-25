@@ -1,0 +1,61 @@
+# Topic idea: https://github.com/The-Future-Root/python-practice (text is original).
+id: palindrome
+title: Palindrome check
+
+question: |
+  A palindrome reads the same forwards and backwards. Write a Python function
+  `is_palindrome(word)` that returns True if a word is a palindrome and False
+  if it is not. Treat capital and small letters as the same.
+
+  Examples: is_palindrome("Level") returns True, is_palindrome("apple")
+  returns False
+
+  Then explain how your comparison works, and say what your function returns
+  for a word with one letter, such as "a", and why.
+
+# Hidden from the student and the examiner.
+model_answer: |
+  def is_palindrome(word):
+      word = word.lower()
+      return word == word[::-1]
+
+  word[::-1] is a reversed copy. If it equals the original, the word reads the
+  same both ways. Lowercasing first makes "Level" work, because "L" and "l" are
+  different characters. A single letter is the same reversed, so the result is
+  True.
+  Building the reversed word in a loop, using reversed() with join, or comparing
+  letters from both ends towards the middle are all equally valid.
+  Common mistakes: comparing with reversed(word) directly, which is never equal
+  to a string, and using word.reverse(), which strings do not have.
+
+# Hidden from the student and the examiner.
+rubric:
+  - id: comparison
+    description: Correctly decides whether the word reads the same both ways, and returns True or False.
+    points: 4
+  - id: capitals
+    description: Treats capital and small letters as the same, so "Level" gives True.
+    points: 2
+  - id: explanation
+    description: Correctly explains how their own comparison works.
+    points: 2
+  - id: single_letter
+    description: Says a one-letter word gives True, with a correct reason.
+    points: 2
+
+# The examiner reads this. Do not put the answer here.
+tiers:
+  hard: |
+    Ask for any part of the question not answered yet: the code, capital
+    letters, how the comparison works, or a one-letter word. Give no hints.
+  medium: |
+    Take one part at a time. Ask how the student would check a word on paper, or
+    what their code does with the first letter of "Level".
+  easy: |
+    Use the words "noon" and "nose". Ask which letters to compare first and what
+    that shows, then ask for just that piece of code.
+
+rules:
+  start_tier: hard
+  stuck_limit: 2   # consecutive stuck turns before difficulty drops
+  max_turns: 5     # hard cap on student answers

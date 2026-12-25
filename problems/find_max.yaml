@@ -1,0 +1,61 @@
+# Topic idea: https://github.com/The-Future-Root/python-practice (text is original).
+id: find_max
+title: Find the largest number
+
+question: |
+  Write a Python function `find_max(numbers)` that returns the largest number
+  in a list, without using Python's built-in max() or sorting. You may assume
+  the list has at least one number.
+
+  Example: find_max([3, 9, 4]) returns 9
+
+  Then explain what value you start with and why, and say whether your function
+  works for a list of only negative numbers, such as [-5, -2, -8].
+
+# Hidden from the student and the examiner.
+model_answer: |
+  def find_max(numbers):
+      largest = numbers[0]
+      for number in numbers:
+          if number > largest:
+              largest = number
+      return largest
+
+  Starting with the first item is safe because it is really in the list. For
+  [-5, -2, -8] the result is -2.
+  The trap is starting with 0: every negative number is smaller than 0, so the
+  function would return 0, which is not in the list. Starting with
+  float("-inf") is also valid.
+  A student whose code starts at 0 but who correctly says it fails for negative
+  numbers earns the negatives points, but not the starting value points unless
+  they fix it.
+
+# Hidden from the student and the examiner.
+rubric:
+  - id: comparison
+    description: Compares every number with the largest so far, updates it when a bigger one is found, and returns it.
+    points: 4
+  - id: starting_value
+    description: Starts with a value that works for every list, such as the first item, and explains why.
+    points: 3
+  - id: negatives
+    description: Correctly says what their own code does with a list of only negative numbers, and why.
+    points: 3
+
+# The examiner reads this. Do not put the answer here.
+tiers:
+  hard: |
+    Ask for any part of the question not answered yet: the code, the starting
+    value, or a list of only negative numbers. Give no hints.
+  medium: |
+    Take one part at a time. Ask what the code must remember while it goes
+    through the list, or ask the student to follow [-5, -2] through their code.
+  easy: |
+    Pretend the numbers 3, 9 and 4 are on cards turned over one at a time. Ask
+    which number the student would remember after each card, then ask for just
+    that piece of code.
+
+rules:
+  start_tier: hard
+  stuck_limit: 2   # consecutive stuck turns before difficulty drops
+  max_turns: 5     # hard cap on student answers

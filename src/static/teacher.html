@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Teacher - Python exam</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/teacher.css">
+  <script src="/teacher.js" defer></script>
+</head>
+<body>
+  <main id="sign-in-view" hidden>
+    <h1>Teacher sign-in</h1>
+    <form id="sign-in-form">
+      <label for="password">Password</label>
+      <input id="password" type="password" required autocomplete="current-password">
+      <button type="submit">Sign in</button>
+    </form>
+    <p id="sign-in-error" class="error" role="alert"></p>
+  </main>
+
+  <main id="list-view" class="wide" hidden>
+    <div class="row">
+      <h1>Exams</h1>
+      <div class="actions">
+        <a class="button" href="/api/teacher/export.csv" download>Export CSV</a>
+        <button id="sign-out" type="button" class="secondary">Sign out</button>
+      </div>
+    </div>
+    <div class="filters">
+      <label>Search <input id="search" type="search" placeholder="Student or problem"></label>
+      <label>Show
+        <select id="filter">
+          <option value="">All exams</option>
+          <option value="needs_review">Needs review</option>
+          <option value="approved">Approved</option>
+          <option value="unfinished">Unfinished</option>
+        </select>
+      </label>
+      <button id="reload" type="button" class="secondary">Refresh</button>
+    </div>
+    <p id="count" class="note" role="status"></p>
+    <div class="scroll">
+      <table>
+        <thead>
+          <tr><th>Student</th><th>Problem</th><th>Started</th><th>Status</th>
+            <th class="number">Answers</th><th class="number">AI draft</th>
+            <th class="number">Final</th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="list-error" class="error" role="alert"></p>
+  </main>
+
+  <main id="exam-view" class="wide" hidden>
+    <p><a href="#">&larr; All exams</a></p>
+    <h1 id="exam-title"></h1>
+    <p id="exam-info" class="note"></p>
+    <div class="columns">
+      <section>
+        <h2>Transcript</h2>
+        <ol id="messages"></ol>
+      </section>
+      <section id="scoring">
+        <h2>Score</h2>
+        <p id="no-score" class="note"></p>
+        <form id="score-form">
+          <div id="criteria"></div>
+          <p class="total">Total <strong id="total"></strong></p>
+          <label for="note">Private note</label>
+          <textarea id="note" rows="3" maxlength="2000"></textarea>
+          <button type="submit" id="save"></button>
+          <p id="saved" class="note" role="status"></p>
+        </form>
+        <p id="exam-error" class="error" role="alert"></p>
+        <details id="feedback-box">
+          <summary>AI feedback shown to the student</summary>
+          <p id="feedback" class="text"></p>
+        </details>
+        <details id="model-box">
+          <summary>Model answer</summary>
+          <pre id="model-answer"></pre>
+        </details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

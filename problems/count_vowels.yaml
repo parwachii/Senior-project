@@ -1,0 +1,61 @@
+# Topic idea: https://github.com/The-Future-Root/python-practice (text is original).
+id: count_vowels
+title: Count the vowels
+
+question: |
+  Write a Python function `count_vowels(text)` that returns how many vowels
+  (a, e, i, o, u) are in a piece of text. Capital letters count too.
+
+  Example: count_vowels("Apple pie") returns 4
+
+  Then explain how your code handles capital letters, and say what it returns
+  for an empty text "" and why.
+
+# Hidden from the student and the examiner.
+model_answer: |
+  def count_vowels(text):
+      count = 0
+      for letter in text.lower():
+          if letter in "aeiou":
+              count += 1
+      return count
+
+  lower() turns capitals into small letters, so one check covers both. Checking
+  against "aeiouAEIOU" is equally valid. For "" the loop never runs, so the
+  count stays 0.
+  sum(1 for c in text.lower() if c in "aeiou") and adding up text.count() for
+  each vowel are also valid.
+  Common mistakes: `if letter == "a" or "e"`, which is always true, and
+  returning inside the loop.
+
+# Hidden from the student and the examiner.
+rubric:
+  - id: counting
+    description: Goes through the whole text, adds one for each match and returns the final count.
+    points: 3
+  - id: vowel_check
+    description: Tests correctly whether a letter is one of the five vowels.
+    points: 3
+  - id: capitals
+    description: Counts capital vowels and correctly explains how their code does it.
+    points: 2
+  - id: empty_text
+    description: Says the result for an empty text is 0, with a correct reason.
+    points: 2
+
+# The examiner reads this. Do not put the answer here.
+tiers:
+  hard: |
+    Ask for any part of the question not answered yet: the code, capital
+    letters, or the empty text. Give no hints.
+  medium: |
+    Take one part at a time. Ask how the code looks at each letter, how it
+    decides whether that letter is a vowel, or what it has to remember.
+  easy: |
+    Use the word "tea" only. Go through it one letter at a time and ask what the
+    count is after each letter, then ask for just that piece of code.
+
+rules:
+  start_tier: hard
+  stuck_limit: 2   # consecutive stuck turns before difficulty drops
+  max_turns: 5     # hard cap on student answers
